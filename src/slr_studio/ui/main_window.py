@@ -168,6 +168,10 @@ class MainWindow(QMainWindow):
         self.next_go = QPushButton()
         self.next_go.clicked.connect(self._go_to_next_step)
         next_layout.addWidget(self.next_go)
+        self.ask_button = QPushButton("Ask the assistant")
+        self.ask_button.setToolTip("Ask how to do something, or what went wrong (Ctrl+K)")
+        self.ask_button.clicked.connect(self.toggle_assistant)
+        next_layout.addWidget(self.ask_button)
         self._next = None
         right_layout.addWidget(self.next_bar)
 
@@ -175,6 +179,14 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self.stack, 1)
         layout.addWidget(right, 1)
         self.setCentralWidget(central)
+
+        # The assistant, docked on the right; hidden until asked for.
+        from .assistant_panel import AssistantPanel
+
+        self.assistant = AssistantPanel(self)
+        self.assistant.action_requested.connect(self.run_assistant_action)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.assistant)
+        self.assistant.hide()
 
         self._build_pages()
         self.nav.currentRowChanged.connect(self._change_page)
@@ -253,6 +265,10 @@ class MainWindow(QMainWindow):
         next_action.setShortcut(QKeySequence("F1"))
         next_action.triggered.connect(self.show_next_step)
         help_menu.addAction(next_action)
+        assistant_action = QAction("&Ask the assistant", self)
+        assistant_action.setShortcut(QKeySequence("Ctrl+K"))
+        assistant_action.triggered.connect(self.toggle_assistant)
+        help_menu.addAction(assistant_action)
         shortcut_action = QAction("Add shortcuts to Desktop and Start menu", self)
         shortcut_action.triggered.connect(self.add_shortcuts)
         shortcut_action.setVisible(sys.platform == "win32")
@@ -299,8 +315,10 @@ class MainWindow(QMainWindow):
 
     def _set_project(self, project: Project | None) -> None:
         if self.project is not None and self.project is not project:
+            self.assistant.wait()  # an answer still being written uses the review
             self.project.close()
         self.project = project
+        self.assistant.set_project(project)
         # Every page gets the new review even if one of them fails to
         # refresh. Stopping at the first failure left the pages after it
         # holding the review just closed, and the next action on one of them
@@ -376,6 +394,62 @@ class MainWindow(QMainWindow):
                 if self._next.focus and hasattr(page, "focus_on"):
                     page.focus_on(self._next.focus)
                 return
+
+    def toggle_assistant(self) -> None:
+        shown = not self.assistant.isVisible()
+        self.assistant.setVisible(shown)
+        if shown:
+            self.assistant.input.setFocus()
+
+    def run_assistant_action(self, action_id: str) -> None:
+        """Do what the reviewer clicked under an answer: the app's own button."""
+        if action_id.startswith("go:"):
+            self._go_to_page(action_id[3:])
+            return
+        page_actions = {
+            "run_dedup": ("Deduplicate", "_run"),
+            "run_pilot": ("Screen", "_run_pilot"),
+            "screen_all": ("Screen", "_run_full"),
+            "settle_unclear": ("Screen", "_settle_unclear"),
+            "screening_log": ("Screen", "_export"),
+            "find_open_access": ("Retrieve", "_lookup"),
+            "retrieval_list": ("Retrieve", "_download_list"),
+        }
+        if action_id in page_actions:
+            title, method = page_actions[action_id]
+            page = self._go_to_page(title)
+            if self.project is not None and page is not None:
+                getattr(page, method)()
+            return
+        if action_id == "next_step":
+            self.show_next_step()
+        elif action_id == "model_settings":
+            self.model_settings()
+        elif action_id == "verify_audit":
+            self.verify_audit()
+        elif action_id == "add_shortcuts":
+            self.add_shortcuts()
+        elif action_id == "open_error_log":
+            self.open_error_log()
+
+    def _go_to_page(self, title: str):
+        for index, page in enumerate(self.pages):
+            if page.title == title:
+                self.nav.setCurrentRow(index)
+                return page
+        return None
+
+    def open_error_log(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        from ..errorlog import log_path
+
+        path = log_path()
+        if not path.exists():
+            QMessageBox.information(self, "Error log", "No unexpected errors have been recorded.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def add_shortcuts(self) -> None:
         """Desktop and Start-menu shortcuts that open the app with one click."""
@@ -456,6 +530,8 @@ class MainWindow(QMainWindow):
             return
         page = self.pages[row]
         self.stack.setCurrentIndex(row)
+        if hasattr(self, "assistant"):
+            self.assistant.set_page(page.title)
         self.header_title.setText(page.title)
         self.header.setText(page.subtitle)
         self.header.setVisible(bool(page.subtitle))
@@ -482,6 +558,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         save_settings(self.project, dialog.values(), actor="human:desktop")
+        self.assistant.model_changed()
         self.statusBar().showMessage("Model settings saved.")
         self._refresh_all()
 
@@ -614,6 +691,7 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.assistant.wait()
         if self.project is not None:
             self.project.close()
         super().closeEvent(event)

@@ -143,6 +143,7 @@ class MockProvider(Provider):
             "themes": self._themes,
             "propositions": self._propositions,
             "study": self._study,
+            "assistant": self._assistant,
         }[self._role(system)](user)
         return self._wrap(json.dumps(payload), system, user)
 
@@ -157,6 +158,8 @@ class MockProvider(Provider):
         everything.
         """
         head = system[:400].casefold()
+        if "you are the help assistant inside" in head:
+            return "assistant"
         if "proposing a construct codebook" in head or (
             "definitions for a construct codebook" in head
         ):
@@ -188,6 +191,18 @@ class MockProvider(Provider):
         return "screener_a"
 
     # -- answers -----------------------------------------------------------
+
+    @staticmethod
+    def _assistant(user: str) -> dict[str, Any]:
+        """A canned help answer: the demonstration model cannot converse."""
+        step = re.search(r"^Next step: (.+)$", user, re.MULTILINE)
+        reply = (
+            "This is the demonstration model, which cannot hold a conversation. "
+            "Choose a real model under Tools → Model settings to ask questions."
+        )
+        if step:
+            reply += f" From the review's state, the next step is: {step.group(1)}."
+        return {"reply": reply, "actions": ["next_step", "model_settings"]}
 
     def _rule_exclusion(self, text: str, user: str) -> dict[str, Any] | None:
         for pattern, code, reason in _DEMO_RULES:

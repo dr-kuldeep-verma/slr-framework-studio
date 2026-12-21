@@ -27,7 +27,7 @@ from ...ai.settings import load_settings, provider_from_settings
 from ...fulltext import EligibilityEngine, EligibilitySettings
 from ...fulltext.engine import EligibilityError
 from ..dialogs import confirm_cost
-from ..widgets import SimpleTable, section_label
+from ..widgets import FlowLayout, SimpleTable, section_label
 from ..workers import Task
 from .base import StagePage
 
@@ -61,7 +61,7 @@ class FullTextPage(StagePage):
         self.blocker_label.hide()
         self._layout.addWidget(self.blocker_label)
 
-        controls = QHBoxLayout()
+        controls = FlowLayout()  # wraps instead of running off the edge
         self.run_button = QPushButton("Assess retrieved reports")
         self.run_button.clicked.connect(self._run)
         controls.addWidget(self.run_button)

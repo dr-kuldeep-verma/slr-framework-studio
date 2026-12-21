@@ -30,7 +30,7 @@ from ...exports import write_screening_log
 from ...screening import ScreeningEngine, ScreeningSettings
 from ...screening.engine import ScreeningError
 from ..dialogs import confirm_cost
-from ..widgets import SimpleTable, section_label
+from ..widgets import FlowLayout, SimpleTable, section_label
 from ..workers import Task
 from .base import StagePage
 
@@ -131,7 +131,7 @@ class ScreenPage(StagePage):
         self.blocker_label.hide()
         self._layout.addWidget(self.blocker_label)
 
-        controls = QHBoxLayout()
+        controls = FlowLayout()  # wraps instead of running off the edge
         self.pilot_button = QPushButton("Run pilot")
         self.pilot_button.setToolTip(
             "Screen the records you labelled by hand and report how closely "

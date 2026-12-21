@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...dedup import DedupEngine, DedupSettings
-from ..widgets import SimpleTable, section_label
+from ..widgets import FlowLayout, SimpleTable, section_label
 from ..workers import Task
 from .base import StagePage
 
@@ -38,7 +38,7 @@ class DedupPage(StagePage):
         self._task: Task | None = None
         self._pairs: list[dict] = []
 
-        controls = QHBoxLayout()
+        controls = FlowLayout()  # wraps instead of running off the edge
         controls.addWidget(QLabel("Fuzzy title threshold"))
         self.threshold = QDoubleSpinBox()
         self.threshold.setRange(0.50, 1.00)

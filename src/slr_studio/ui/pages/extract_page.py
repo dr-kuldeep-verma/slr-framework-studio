@@ -29,7 +29,7 @@ from ...extraction import ExtractionEngine, ExtractionSettings, SecondCoder
 from ...extraction.engine import ExtractionError
 from ...extraction.schemas import DIRECTIONS
 from ..dialogs import confirm_cost
-from ..widgets import SimpleTable, section_label
+from ..widgets import FlowLayout, SimpleTable, section_label
 from ..workers import Task
 from .base import StagePage
 
@@ -64,7 +64,7 @@ class ExtractPage(StagePage):
         self.blocker_label.hide()
         self._layout.addWidget(self.blocker_label)
 
-        controls = QHBoxLayout()
+        controls = FlowLayout()  # wraps instead of running off the edge
         self.run_button = QPushButton("Extract from included reports")
         self.run_button.clicked.connect(self._run)
         controls.addWidget(self.run_button)

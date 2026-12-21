@@ -69,6 +69,7 @@ _TASK_WORDS = {
     "screen:adjudicate": "adjudicating screening disagreements",
     "screen:qc": "quality control of screening decisions",
     "screen:second_look": "a second look at records left unclear at screening",
+    "assistant:chat": "an in-application help assistant answering the reviewer's questions about using the software (it made no review decisions)",
     "fulltext:assess": "full-text eligibility assessment",
     "extract:report": "data extraction from included reports",
     "extract:direction": "blind verification of recorded directions",

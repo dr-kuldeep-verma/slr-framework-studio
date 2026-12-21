@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from ...fulltext.retrieval import RetrievalService
 from ...fulltext.unpaywall import UnpaywallClient, UnpaywallError
-from ..widgets import DropArea, SimpleTable, section_label
+from ..widgets import FlowLayout, DropArea, SimpleTable, section_label
 from ..workers import Task
 from .base import StagePage
 
@@ -66,7 +66,7 @@ class RetrievePage(StagePage):
         notice.setStyleSheet("color: #5b6677;")
         self._layout.addWidget(notice)
 
-        controls = QHBoxLayout()
+        controls = FlowLayout()  # wraps instead of running off the edge
         self.lookup_button = QPushButton("Find open-access copies")
         self.lookup_button.setToolTip(
             "Asks Unpaywall, using the contact email on the Project page, "
