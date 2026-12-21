@@ -18,10 +18,12 @@ from .gap_register import (
     write_research_agenda,
 )
 from .graded_inventory import write_graded_inventory
+from .retrieval_list import write_retrieval_list
 from .screening_log import write_screening_log
 
 __all__ = [
     "write_screening_log",
+    "write_retrieval_list",
     "write_extraction_matrix",
     "write_graded_inventory",
     "write_gap_register",

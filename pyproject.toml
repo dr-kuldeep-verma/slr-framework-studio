@@ -23,6 +23,9 @@ dependencies = [
     # Checks the signature on the ID token OpenAI returns when a reviewer
     # signs in with ChatGPT, against OpenAI's published keys.
     "PyJWT[crypto]>=2.8",
+    # Windows only: the Desktop and Start-menu shortcuts, and telling the
+    # taskbar how to start the app again from a pinned button.
+    "pywin32>=306; sys_platform == 'win32'",
     # The framework figures are a deliverable the spec's acceptance test
     # names, so neither of these is optional in the packaged application:
     # python-pptx writes the editable PowerPoint figure and Pillow draws the

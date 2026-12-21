@@ -80,6 +80,12 @@ a = Analysis(
         # Sign in with ChatGPT: the ID-token check loads its RSA support
         # lazily, out of PyInstaller's sight.
         "jwt.algorithms",
+        # Taskbar relaunch and shortcuts (ui/winshell.py), imported lazily.
+        "pythoncom",
+        "win32com.propsys.propsys",
+        "win32com.propsys.pscon",
+        "win32com.shell.shell",
+        "win32com.shell.shellcon",
         "cryptography.hazmat.primitives.asymmetric.rsa",
         "cryptography.hazmat.primitives.asymmetric.ec",
     ],

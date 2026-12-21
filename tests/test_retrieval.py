@@ -388,3 +388,75 @@ class TestTracking:
         assert counts["n_retrieved"] == 1
         assert counts["n_not_retrieved"] == 1
         assert counts["n_sought"] >= counts["n_retrieved"] + counts["n_not_retrieved"]
+
+
+class TestNamedFiles:
+    """A PDF saved under the name the retrieval list suggests finds its record."""
+
+    def test_the_name_is_read(self):
+        from slr_studio.exports.retrieval_list import record_id_from_filename
+
+        assert record_id_from_filename("R0123 Smith 2024.pdf") == 123
+        assert record_id_from_filename("r7.pdf") == 7
+        assert record_id_from_filename("Report 2024.pdf") is None
+        assert record_id_from_filename("R12abc.pdf") == 12
+
+    def test_a_file_named_for_its_record_is_matched_to_it(self, service, screened, pdfs, tmp_path):
+        import shutil
+
+        # The pereira file matches nothing by itself (its record was excluded).
+        target = service.sought_records()[-1]["id"]
+        named = tmp_path / f"R{target:04d} Pereira 2020.pdf"
+        shutil.copy(pdfs / "pereira_2020_scoping_review.pdf", named)
+        outcome = service.attach_pdf(named)
+        assert outcome.record_id == target
+        assert outcome.matched_by == "manual"
+
+    def test_a_name_that_disagrees_with_the_doi_is_not_guessed(self, service, screened, pdfs, tmp_path):
+        import shutil
+
+        doi_record = service.match("10.1080/jsts.2021.004512", "").record_id
+        other = next(r["id"] for r in service.sought_records() if r["id"] != doi_record)
+        named = tmp_path / f"R{other:04d} Menon 2021.pdf"
+        shutil.copy(pdfs / "menon_2021_kerala.pdf", named)
+        outcome = service.attach_pdf(named)
+        assert outcome.record_id is None and outcome.unmatched_id is not None
+        assert "file name says record" in outcome.message
+
+    def test_a_name_for_a_record_not_sought_is_ignored(self, service):
+        assert service._named_record("R999999 Nobody.pdf") is None
+
+
+class TestRetrievalList:
+    def test_the_workbook_lists_every_report_sought_with_links(self, service, screened, tmp_path):
+        from openpyxl import load_workbook
+
+        from slr_studio.exports import write_retrieval_list
+
+        path = write_retrieval_list(screened, tmp_path / "list.xlsx")
+        book = load_workbook(path)
+        sheet = book["To retrieve"]
+        headers = [c.value for c in sheet[1]]
+        assert {"Title", "DOI link", "Save the PDF as", "Status"} <= set(headers)
+        rows = list(sheet.iter_rows(min_row=2, values_only=True))
+        assert len(rows) == len(service.sought_records())
+        name_col = headers.index("Save the PDF as")
+        record_col = headers.index("Record")
+        for row in rows:
+            assert row[name_col].startswith(f"R{row[record_col]:04d}")
+        doi_col = headers.index("DOI link") + 1
+        linked = [sheet.cell(row=r, column=doi_col).hyperlink for r in range(2, len(rows) + 2)]
+        assert any(link is not None for link in linked)
+        summary = {r[0]: r[1] for r in book["Summary"].iter_rows(values_only=True) if r[0]}
+        assert summary["Reports sought"] == len(rows)
+        assert any(e.action == "retrieval_list_exported" for e in screened.audit.entries())
+
+    def test_reports_still_to_find_come_first(self, service, screened, pdfs, tmp_path):
+        from openpyxl import load_workbook
+
+        from slr_studio.exports import write_retrieval_list
+
+        service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        sheet = load_workbook(write_retrieval_list(screened, tmp_path / "l.xlsx"))["To retrieve"]
+        statuses = [r[2] for r in sheet.iter_rows(min_row=2, values_only=True)]
+        assert statuses[0] == "Still to find" and statuses[-1] == "Retrieved"

@@ -94,6 +94,14 @@ class RetrievePage(StagePage):
         self.stop_button.clicked.connect(self._request_stop)
         controls.addWidget(self.stop_button)
         controls.addStretch(1)
+
+        self.list_button = QPushButton("Download the list (Excel)…")
+        self.list_button.setToolTip(
+            "Every report to retrieve, with DOI and free-copy links and the file "
+            "name to save each PDF under, as a spreadsheet to work from."
+        )
+        self.list_button.clicked.connect(self._download_list)
+        controls.addWidget(self.list_button)
         self._layout.addLayout(controls)
 
         self.progress = QProgressBar()
@@ -285,6 +293,51 @@ class RetrievePage(StagePage):
             on_progress=self._progress,
             should_stop=lambda: self._stop,
         )
+
+    def _download_list(self) -> None:
+        if self.project is None:
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtWidgets import QFileDialog
+
+        from ...exports import write_retrieval_list
+
+        default = str(self.project.exports_dir / "retrieval-list.xlsx")
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Save the list of reports to retrieve", default,
+            "Excel workbook (*.xlsx)",
+        )
+        if not target:
+            return
+        if not target.lower().endswith(".xlsx"):
+            target += ".xlsx"
+        try:
+            path = write_retrieval_list(self.project, target)
+        except PermissionError:
+            QMessageBox.warning(
+                self, "Could not save the list",
+                "The file is open in another program, probably Excel. Close it "
+                "and try again, or save under another name.",
+            )
+            return
+        except Exception as exc:
+            QMessageBox.critical(self, "Could not save the list", str(exc))
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("List saved")
+        box.setText(f"Saved as {path.name}.")
+        box.setInformativeText(
+            "Work down the orange rows: open each free copy or DOI link, save "
+            "the PDF under the name in 'Save the PDF as', then drop the files "
+            "here. The R-number in the name ties each file to its record."
+        )
+        open_button = box.addButton("Open it", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is open_button:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        self.status_message.emit(f"Retrieval list saved as {path.name}.")
 
     def _add_pdfs(self, paths: list[str]) -> None:
         if self.project is None or not paths:

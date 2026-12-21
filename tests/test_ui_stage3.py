@@ -335,3 +335,16 @@ class TestFullTextPage:
         assert window.project.db.scalar(
             "SELECT COUNT(*) FROM ai_call WHERE stage = 'fulltext'"
         ) == before
+
+
+def test_the_retrieval_list_downloads_as_excel(retrieve, window, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    _, page = retrieve
+    target = tmp_path / "to-get.xlsx"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *a, **k: (str(target), "")))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    assert page.list_button.isEnabled()
+    page._download_list()
+    assert target.exists() and target.stat().st_size > 0

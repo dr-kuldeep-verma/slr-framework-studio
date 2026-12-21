@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -252,6 +253,10 @@ class MainWindow(QMainWindow):
         next_action.setShortcut(QKeySequence("F1"))
         next_action.triggered.connect(self.show_next_step)
         help_menu.addAction(next_action)
+        shortcut_action = QAction("Add shortcuts to Desktop and Start menu", self)
+        shortcut_action.triggered.connect(self.add_shortcuts)
+        shortcut_action.setVisible(sys.platform == "win32")
+        help_menu.addAction(shortcut_action)
         about_action = QAction("&About", self)
         about_action.triggered.connect(self.about)
         help_menu.addAction(about_action)
@@ -371,6 +376,44 @@ class MainWindow(QMainWindow):
                 if self._next.focus and hasattr(page, "focus_on"):
                     page.focus_on(self._next.focus)
                 return
+
+    def add_shortcuts(self) -> None:
+        """Desktop and Start-menu shortcuts that open the app with one click."""
+        from .winshell import ShortcutError, create_shortcuts
+
+        try:
+            made = create_shortcuts()
+        except ShortcutError as exc:
+            QMessageBox.warning(self, "Could not add the shortcuts", str(exc))
+            return
+        QMessageBox.information(
+            self, "Shortcuts added",
+            "SLR Framework Studio is now on your Desktop and in the Start "
+            "menu. One click opens it.\n\nTo keep it on the taskbar: start "
+            "it from one of these shortcuts, then right-click its taskbar "
+            "button and choose Pin to taskbar. If you pinned it before, unpin "
+            "that old button first: it was the one that did nothing.\n\n"
+            + "\n".join(str(p) for p in made),
+        )
+
+    def offer_shortcuts_once(self) -> None:
+        """On Windows, offer the shortcuts the first time the app opens."""
+        if sys.platform != "win32":
+            return
+        from PySide6.QtCore import QSettings
+
+        settings = QSettings()
+        if settings.value("shortcuts_offered", False, type=bool):
+            return
+        settings.setValue("shortcuts_offered", True)
+        answer = QMessageBox.question(
+            self, "Open with one click",
+            "Add SLR Framework Studio to your Desktop and Start menu, so one "
+            "click opens it and it can be pinned to the taskbar?\n\nYou can "
+            "do this later from Help → Add shortcuts to Desktop and Start menu.",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.add_shortcuts()
 
     def show_next_step(self) -> None:
         """The next step's instructions, in a window of their own."""

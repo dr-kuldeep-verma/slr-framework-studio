@@ -52,20 +52,12 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QGuiApplication
 
-    from slr_studio.ui.main_window import MainWindow
-    from slr_studio.ui.theme import app_icon, apply_theme
+    from slr_studio.ui.winshell import set_process_identity
 
-    if sys.platform == "win32":  # pragma: no cover - Windows only
-        # Without this, a copy run from Python shows Python's icon in the
-        # taskbar instead of the application's.
-        try:
-            import ctypes
-
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "SLRFrameworkStudio.Desktop"
-            )
-        except Exception:
-            pass
+    # The taskbar shows the application's icon, not Python's. The window
+    # also tells Windows how to start it again (below), or a pinned button
+    # would do nothing when clicked.
+    set_process_identity()
 
     # Before the application object, or it has no effect. Windows laptops
     # are commonly set to 125% or 150%, and with the default rounding Qt
@@ -81,15 +73,48 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(arguments)
     app.setApplicationName(__app_name__)
     app.setOrganizationName("SLR Framework Studio")
-    apply_theme(app)
+
+    # One copy at a time. A second click while it is starting or already
+    # open brings the open window forward instead of starting another copy
+    # that fights the first over the same review file.
+    from slr_studio.ui.single_instance import SingleInstance
+
+    instance = SingleInstance()
+    if instance.another_is_running():
+        return 0
+
+    from slr_studio.ui.theme import app_icon, apply_theme
+
     app.setWindowIcon(app_icon())
+    # Something on screen at once: the main window takes a few seconds to
+    # import and build, and with nothing showing people click again.
+    from PySide6.QtWidgets import QSplashScreen
+
+    splash = QSplashScreen(app_icon().pixmap(160, 160))
+    splash.showMessage(
+        "Opening SLR Framework Studio…",
+        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
+    )
+    splash.show()
+    app.processEvents()
+
+    apply_theme(app)
     # Long explanations in pop-ups scroll instead of running off the screen.
     from slr_studio.ui.scrolling import install_scrolling_messages
 
     install_scrolling_messages()
 
+    from slr_studio.ui.main_window import MainWindow
+    from slr_studio.ui.winshell import set_window_relaunch
+
     window = MainWindow()
+    instance.bring_forward_on_request(window)
     window.show()
+    splash.finish(window)
+    set_window_relaunch(int(window.winId()))
+    from PySide6.QtCore import QTimer
+
+    QTimer.singleShot(1500, window.offer_shortcuts_once)
     return int(app.exec())
 
 

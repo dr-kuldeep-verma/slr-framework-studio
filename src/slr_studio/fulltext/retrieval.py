@@ -232,6 +232,16 @@ class RetrievalService:
             )
         ]
 
+    def _named_record(self, filename: str) -> int | None:
+        """The record a file is named after (R0123 …), if it is a sought one."""
+        from ..exports.retrieval_list import record_id_from_filename
+
+        record_id = record_id_from_filename(filename)
+        if record_id is None:
+            return None
+        sought = {c["id"] for c in self._candidates()}
+        return record_id if record_id in sought else None
+
     def match(self, doi: str, title: str) -> MatchResult:
         """Tie a file to a record by DOI, then by title.
 
@@ -296,6 +306,23 @@ class RetrievalService:
             result = MatchResult(record_id, "manual", 1.0, "matched by the reviewer")
         else:
             result = self.match(document.doi_guess, document.title_guess)
+            named = self._named_record(path.name)
+            if named is not None:
+                if result.record_id is None or result.record_id == named:
+                    # The reviewer saved the file under the name the retrieval
+                    # list gave it, so the match is theirs.
+                    result = MatchResult(
+                        named, "manual", 1.0,
+                        f"the file name gives record {named}, as the retrieval list suggested",
+                    )
+                else:
+                    # The name and the DOI or title inside disagree: do not
+                    # guess between them.
+                    result = MatchResult(
+                        None, "none", result.score,
+                        f"the file name says record {named} but the file itself "
+                        f"matches record {result.record_id} by {result.matched_by}",
+                    )
 
         if result.record_id is None:
             outcome.unmatched_id = self._store_unmatched(
