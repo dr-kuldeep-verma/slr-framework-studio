@@ -238,15 +238,27 @@ class RetrievePage(StagePage):
                 f"{result.get('n_errors', 0)} could not be checked."
             )
         elif isinstance(result, list):
-            matched = sum(1 for outcome in result if outcome.matched)
-            self.status_message.emit(
-                f"Added {len(result)} file(s); {matched} matched automatically."
-            )
+            again = [o for o in result if o.already_attached]
+            matched = sum(1 for o in result if o.matched and not o.already_attached)
+            second = [o for o in result if o.held_as_second_copy]
             unmatched = [o for o in result if not o.matched]
+            summary = (
+                f"Added {len(result)} file(s): {matched} matched automatically"
+                + (f", {len(again)} were already attached (skipped)" if again else "")
+                + (f", {len(second)} second copies held back" if second else "")
+                + (f", {len(unmatched) - len(second)} need matching by hand"
+                   if len(unmatched) > len(second) else "")
+                + "."
+            )
+            self.status_message.emit(summary)
             if unmatched:
+                shown = [o.message for o in unmatched[:8]]
+                if len(unmatched) > 8:
+                    shown.append(f"…and {len(unmatched) - 8} more on the "
+                                 "'Files to match by hand' tab.")
                 QMessageBox.information(
-                    self, "Some files need matching by hand",
-                    "\n\n".join(o.message for o in unmatched[:8]),
+                    self, "Some files need you",
+                    summary + "\n\n" + "\n\n".join(shown),
                 )
                 self._tabs.setCurrentIndex(1)
         self.refresh()
@@ -396,9 +408,42 @@ class RetrievePage(StagePage):
                 self, "Choose a record", "Pick the record this file belongs to."
             )
             return
-        outcome = self._service().resolve_unmatched(
-            self._unmatched[row]["id"], int(record_id)
-        )
+        item = self._unmatched[row]
+        service = self._service()
+        current = service.current_file(int(record_id))
+        if current is not None and current["file_sha256"] != item["file_sha256"]:
+            box = QMessageBox(self)
+            box.setWindowTitle("This paper already has a full text")
+            box.setIcon(QMessageBox.Question)
+            box.setText(
+                f"Record {record_id} already has a full text: {current['filename']}"
+                f" ({current['n_pages']} pages).\n\n"
+                f"Keep that file, or replace it with {item['filename']}?"
+            )
+            box.setInformativeText(
+                "Keep the publisher's version of record where you have it. "
+                "Either way the choice is written to the audit trail."
+            )
+            keep = box.addButton("Keep the current file", QMessageBox.AcceptRole)
+            replace = box.addButton("Replace it", QMessageBox.DestructiveRole)
+            box.addButton(QMessageBox.Cancel)
+            box.setDefaultButton(keep)
+            box.exec()
+            if box.clickedButton() is keep:
+                service.discard_unmatched(
+                    item["id"],
+                    f"a second copy of record {record_id}; kept {current['filename']}",
+                )
+                self.status_message.emit(
+                    f"Kept {current['filename']} for record {record_id}; "
+                    f"{item['filename']} set aside."
+                )
+                self.refresh()
+                self.data_changed.emit()
+                return
+            if box.clickedButton() is not replace:
+                return
+        outcome = service.resolve_unmatched(item["id"], int(record_id))
         self.status_message.emit(outcome.message)
         self.refresh()
         self.data_changed.emit()
@@ -481,6 +526,14 @@ class RetrievePage(StagePage):
             )
         else:
             parts.append("No record came close enough to suggest.")
+        if item["best_guess_record_id"] and self.project is not None:
+            current = self._service().current_file(int(item["best_guess_record_id"]))
+            if current is not None:
+                parts.append(
+                    f"That record already has a full text: {current['filename']} "
+                    f"({current['n_pages']} pages). Attaching asks whether to "
+                    "keep it or replace it."
+                )
         self.unmatched_detail.setText("\n".join(parts))
         if item["best_guess_record_id"]:
             index = self.match_combo.findData(item["best_guess_record_id"])
@@ -532,9 +585,11 @@ class RetrievePage(StagePage):
         self._unmatched = service.unmatched()
         self.unmatched_list.clear()
         for item in self._unmatched:
-            self.unmatched_list.addItem(
-                QListWidgetItem(f"{item['filename']}\n{item['detected_title'][:70]}")
-            )
+            label = f"{item['filename']}\n{item['detected_title'][:70]}"
+            guess = item["best_guess_record_id"]
+            if guess and service.current_file(int(guess)) is not None:
+                label = f"[second copy of record {guess}]  " + label
+            self.unmatched_list.addItem(QListWidgetItem(label))
         has_unmatched = bool(self._unmatched)
         self.match_button.setEnabled(has_unmatched)
         self.discard_button.setEnabled(has_unmatched)

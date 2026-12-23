@@ -72,6 +72,11 @@ class AttachOutcome:
     n_pages_ocr: int = 0
     message: str = ""
     unmatched_id: int | None = None
+    #: The very same file was already attached; nothing changed.
+    already_attached: bool = False
+    #: A different file for a record that already has one, held back for
+    #: the reviewer instead of replacing it.
+    held_as_second_copy: bool = False
 
     @property
     def matched(self) -> bool:
@@ -291,6 +296,25 @@ class RetrievalService:
         if not path.is_file():
             raise RetrievalError(f"No file at {path}")
         outcome = AttachOutcome(filename=path.name)
+        file_hash = sha256_file(path)
+
+        # The same file (same contents, whatever its name) dropped again:
+        # say so before spending time reading it.
+        same = self.db.query_one(
+            "SELECT record_id, filename FROM report WHERE file_sha256 = ? "
+            "AND status = 'retrieved'",
+            (file_hash,),
+        )
+        if same is not None and record_id in (None, same["record_id"]):
+            outcome.record_id = int(same["record_id"])
+            outcome.matched_by = "already attached"
+            outcome.already_attached = True
+            outcome.message = (
+                f"{path.name} is already attached to record {same['record_id']}"
+                + (f" (as {same['filename']})" if same["filename"] != path.name else "")
+                + "; nothing changed."
+            )
+            return outcome
 
         try:
             document = extract_pdf(path)
@@ -300,7 +324,6 @@ class RetrievalService:
 
         outcome.n_pages = document.n_pages
         outcome.n_pages_ocr = document.n_pages_ocr
-        file_hash = sha256_file(path)
 
         if record_id is not None:
             result = MatchResult(record_id, "manual", 1.0, "matched by the reviewer")
@@ -323,6 +346,26 @@ class RetrievalService:
                         f"the file name says record {named} but the file itself "
                         f"matches record {result.record_id} by {result.matched_by}",
                     )
+
+        if record_id is None and result.record_id is not None:
+            current = self.current_file(result.record_id)
+            if current is not None:
+                # A different file for a paper that already has one (another
+                # download, a preprint, a corrected version). Replacing the
+                # first without asking would lose it, so it waits for the
+                # reviewer on the matching screen.
+                outcome.unmatched_id = self._store_unmatched(
+                    path, file_hash, document, result, guess=result.record_id,
+                )
+                outcome.score = result.score
+                outcome.held_as_second_copy = True
+                outcome.message = (
+                    f"{path.name} matches record {result.record_id} by "
+                    f"{result.matched_by}, which already has a full text "
+                    f"({current['filename']}). It is waiting on the matching "
+                    "screen: keep the current file or replace it."
+                )
+                return outcome
 
         if result.record_id is None:
             outcome.unmatched_id = self._store_unmatched(
@@ -347,6 +390,7 @@ class RetrievalService:
             )
             return outcome
 
+        replaced = self.current_file(result.record_id)
         stored = self._store_file(path, result.record_id)
         with self.db.transaction():
             self._ensure_report(result.record_id)
@@ -375,6 +419,8 @@ class RetrievalService:
                     "n_pages": document.n_pages,
                     "n_pages_ocr": document.n_pages_ocr,
                     "warnings": document.warnings[:5],
+                    **({"replaced": replaced["filename"],
+                        "replaced_sha256": replaced["file_sha256"]} if replaced else {}),
                 },
                 actor=actor,
             )
@@ -406,20 +452,45 @@ class RetrievalService:
             ],
         )
 
-    def _store_unmatched(self, path: Path, file_hash: str, document, result) -> int:
+    def current_file(self, record_id: int) -> dict[str, Any] | None:
+        """The file already attached to a record, if it has one."""
+        row = self.db.query_one(
+            "SELECT filename, file_sha256, n_pages FROM report WHERE record_id = ? "
+            "AND status = 'retrieved' AND COALESCE(file_sha256, '') != ''",
+            (record_id,),
+        )
+        return dict(row) if row is not None else None
+
+    def _store_unmatched(
+        self, path: Path, file_hash: str, document, result, *, guess: int | None = None
+    ) -> int:
         existing = self.db.query_one(
-            "SELECT id FROM unmatched_pdf WHERE file_sha256 = ?", (file_hash,)
+            "SELECT id, resolved_at FROM unmatched_pdf WHERE file_sha256 = ?", (file_hash,)
         )
         if existing is not None:
+            if existing["resolved_at"]:
+                # Set aside earlier and dropped again: the reviewer wants it back.
+                self.db.execute(
+                    "UPDATE unmatched_pdf SET resolved_at = NULL, best_guess_record_id = ? "
+                    "WHERE id = ?",
+                    (guess if guess is not None else None, existing["id"]),
+                )
             return int(existing["id"])
         stored = self.project.pdfs_dir / "unmatched" / path.name
         stored.parent.mkdir(parents=True, exist_ok=True)
+        # Two different files can share a name (two "paper.pdf" downloads):
+        # never let the second overwrite the first.
+        n = 2
+        while stored.exists() and stored.resolve() != path.resolve() \
+                and sha256_file(stored) != file_hash:
+            stored = stored.with_name(f"{path.stem} ({n}){path.suffix}")
+            n += 1
         if stored.resolve() != path.resolve():
             shutil.copy2(path, stored)
         # Only suggest a record when the title was at least somewhat close.
         # Pre-selecting a wild guess on the matching screen invites a reviewer
         # to accept it.
-        best_guess = (
+        best_guess = guess if guess is not None else (
             result.best_candidate_id if result.score >= SUGGEST_TITLE_SCORE else None
         )
         return self.db.insert(

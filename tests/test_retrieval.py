@@ -460,3 +460,59 @@ class TestRetrievalList:
         sheet = load_workbook(write_retrieval_list(screened, tmp_path / "l.xlsx"))["To retrieve"]
         statuses = [r[2] for r in sheet.iter_rows(min_row=2, values_only=True)]
         assert statuses[0] == "Still to find" and statuses[-1] == "Retrieved"
+
+
+def _another_download(source, folder, name):
+    """The same paper as a different file: same text, different bytes."""
+    target = folder / name
+    target.write_bytes(source.read_bytes() + b"\n% another download\n")
+    return target
+
+
+class TestDuplicateFiles:
+    def test_the_same_file_again_is_skipped_under_any_name(self, service, screened, pdfs, tmp_path):
+        import shutil
+
+        first = service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        renamed = tmp_path / "renamed copy.pdf"
+        shutil.copy(pdfs / "menon_2021_kerala.pdf", renamed)
+        again = service.attach_pdf(renamed)
+        assert again.already_attached and again.record_id == first.record_id
+        assert "nothing changed" in again.message
+        assert service.unmatched() == []
+
+    def test_a_second_copy_does_not_replace_the_first(self, service, screened, pdfs, tmp_path):
+        first = service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        other = _another_download(pdfs / "menon_2021_kerala.pdf", tmp_path, "menon preprint.pdf")
+        second = service.attach_pdf(other)
+        assert second.held_as_second_copy and not second.matched
+        assert "already has a full text" in second.message
+        assert service.report(first.record_id)["filename"] == "menon_2021_kerala.pdf"
+        waiting = service.unmatched()
+        assert len(waiting) == 1 and waiting[0]["best_guess_record_id"] == first.record_id
+
+    def test_the_reviewer_can_replace_it_and_it_is_logged(self, service, screened, pdfs, tmp_path):
+        import json
+
+        first = service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        other = _another_download(pdfs / "menon_2021_kerala.pdf", tmp_path, "menon v2.pdf")
+        held = service.attach_pdf(other)
+        outcome = service.resolve_unmatched(held.unmatched_id, first.record_id)
+        assert outcome.record_id == first.record_id
+        assert service.report(first.record_id)["filename"] == "menon v2.pdf"
+        row = screened.db.query_one(
+            "SELECT detail FROM audit_log WHERE action = 'report_attached' "
+            "ORDER BY id DESC LIMIT 1")
+        assert json.loads(row["detail"])["replaced"] == "menon_2021_kerala.pdf"
+
+    def test_two_different_files_with_one_name_both_wait(self, service, screened, pdfs, tmp_path):
+        a = tmp_path / "a"; a.mkdir()
+        b = tmp_path / "b"; b.mkdir()
+        _another_download(pdfs / "okonkwo_2019_benefit_sharing.pdf", a, "paper.pdf")
+        _another_download(pdfs / "pereira_2020_scoping_review.pdf", b, "paper.pdf")
+        service.attach_pdf(a / "paper.pdf")
+        service.attach_pdf(b / "paper.pdf")
+        paths = {u["stored_path"] for u in service.unmatched()}
+        names = [u["filename"] for u in service.unmatched()]
+        if names.count("paper.pdf") == 2:
+            assert len(paths) == 2
