@@ -455,3 +455,36 @@ class TestExclusionCodes:
         rid = retrieved.db.scalar("SELECT record_id FROM fulltext_status LIMIT 1")
         with pytest.raises(EligibilityError, match="needs the reason"):
             engine.resolve(rid, "exclude", exclusion_code="Other")
+
+
+class TestAddingCodes:
+    NEW = [{"label": "Retracted", "definition": "Retracted by its journal."}]
+
+    def test_a_locked_protocol_needs_a_reason_and_keeps_an_amendment(self, retrieved):
+        from slr_studio.core.protocol import ProtocolError
+
+        before = len(retrieved.exclusion_codes())
+        with pytest.raises(ProtocolError, match="Say why"):
+            retrieved.add_exclusion_codes(self.NEW)
+        assert len(retrieved.exclusion_codes()) == before
+        added = retrieved.add_exclusion_codes(self.NEW, reason="One was retracted")
+        last = retrieved.exclusion_codes()[-1]
+        assert [last["code"]] == added and last["label"] == "Retracted"
+        amendment = retrieved.protocol.amendments()[-1]
+        assert amendment["after_data_seen"] == 1 and amendment["reason"] == "One was retracted"
+        with pytest.raises(ProtocolError, match="already a code"):
+            retrieved.add_exclusion_codes(self.NEW, reason="again")
+        with pytest.raises(ProtocolError, match="definition"):
+            retrieved.add_exclusion_codes([{"label": "X", "definition": ""}], reason="r")
+
+    def test_human_decisions_and_exclusions_are_not_reopened(self, retrieved):
+        engine = engine_for(retrieved)
+        engine.run(actor="human:test")
+        kept = engine.judged_by_ai_only()
+        assert len(kept) == 2
+        engine.resolve(kept[0], "include")
+        history = len(engine.decisions_for(kept[1]))
+        assert engine.reopen_for_new_codes() == 1
+        assert [r["id"] for r in engine.pending_records()] == [kept[1]]
+        assert len(engine.decisions_for(kept[1])) == history
+        assert engine.review_queue() == []

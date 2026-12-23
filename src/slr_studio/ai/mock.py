@@ -135,6 +135,7 @@ class MockProvider(Provider):
             "screener_a": self._screen_inclusive,
             "assessor": self._assess_fulltext,
             "code": self._name_code,
+            "propose_codes": self._propose_codes,
             "extractor": self._extract,
             "direction": self._direction,
             "codebook": self._codebook,
@@ -181,6 +182,8 @@ class MockProvider(Provider):
             return "extractor"
         if "checking one sentence" in head:
             return "direction"
+        if "proposing additional exclusion codes" in head:
+            return "propose_codes"
         if "naming the exclusion code" in head:
             return "code"
         if "assessing the full text" in head:
@@ -301,6 +304,17 @@ class MockProvider(Provider):
             end = matches[index + 1].start() if index + 1 < len(matches) else len(user)
             pages.append((int(match.group(1)), user[match.end():end].strip()))
         return pages
+
+    def _propose_codes(self, user: str) -> dict[str, Any]:
+        return {
+            "codes": [
+                {"label": "Duplicate dataset",
+                 "definition": "Reports the same sample and data as another included report."},
+                {"label": "Retracted",
+                 "definition": "The article has been retracted by its journal."},
+            ],
+            "comment": "The report itself meets the inclusion criteria.",
+        }
 
     def _name_code(self, user: str) -> dict[str, Any]:
         for phrase, code, reason in self._FULLTEXT_RULES:

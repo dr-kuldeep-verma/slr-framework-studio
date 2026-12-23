@@ -6,7 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-__all__ = ["CodeChoice", "EligibilityAnswer", "MAX_REASON_CHARS"]
+__all__ = [
+    "CodeChoice", "CodeProposals", "EligibilityAnswer", "MAX_REASON_CHARS", "NewCode",
+]
 
 MAX_REASON_CHARS = 600
 
@@ -23,6 +25,27 @@ class CodeChoice(BaseModel):
     @classmethod
     def _as_text(cls, value: object) -> str:
         return "" if value is None else str(value).strip()[:MAX_REASON_CHARS]
+
+
+class NewCode(BaseModel):
+    label: str = Field(min_length=1, description="Two to five words")
+    definition: str = Field(min_length=1, description="One sentence with examples")
+
+    model_config = {"extra": "ignore"}
+
+
+class CodeProposals(BaseModel):
+    """Exclusion codes the protocol could add, for the reviewer to choose from."""
+
+    codes: list[NewCode] = Field(default_factory=list)
+    comment: str = Field(default="", description="One or two sentences")
+
+    model_config = {"extra": "ignore"}
+
+    @field_validator("comment", mode="before")
+    @classmethod
+    def _comment_text(cls, value: object) -> str:
+        return "" if value is None else str(value).strip()
 
 
 class EligibilityAnswer(BaseModel):

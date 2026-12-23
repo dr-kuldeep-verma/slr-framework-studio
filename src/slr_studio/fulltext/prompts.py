@@ -22,6 +22,7 @@ __all__ = [
     "assessor_system",
     "code_system",
     "code_user",
+    "propose_codes_system",
     "render_report",
     "eligibility_user",
 ]
@@ -94,6 +95,34 @@ def code_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -> st
             "Answer with a single JSON object and nothing else:\n"
             '{"exclusion_code": "<code, or empty if none fits>", '
             '"reason": "<one sentence>"}',
+        ]
+    )
+
+
+def propose_codes_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -> str:
+    return "\n\n".join(
+        [
+            "You are proposing additional exclusion codes for a systematic "
+            "review whose reviewer finds the present list incomplete at full "
+            "text.",
+            _criteria_block(protocol_text, exclusion_codes),
+            "Rules you must follow:\n"
+            "- Propose up to five codes that the present list does not already "
+            "cover, each following from the review's own questions and "
+            "inclusion criteria.\n"
+            "- A code must be a general rule that can be applied in the same "
+            "way to every report. Never write one that fits a single report, "
+            "and never one that turns on a study's results, their direction or "
+            "their significance.\n"
+            "- The report the reviewer is looking at, and their note, show "
+            "what prompted this. If that report meets the inclusion criteria, "
+            "say so plainly in the comment.\n"
+            "- Give each code a name of two to five words and a one-sentence "
+            "definition with examples, in the style of the present list.\n"
+            "- If nothing sensible is missing, return an empty list and say so.\n\n"
+            "Answer with a single JSON object and nothing else:\n"
+            '{"codes": [{"label": "<name>", "definition": "<one sentence>"}], '
+            '"comment": "<one or two sentences>"}',
         ]
     )
 

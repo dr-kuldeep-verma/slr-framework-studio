@@ -30,9 +30,10 @@ from .prompts import (
     code_system,
     code_user,
     eligibility_user,
+    propose_codes_system,
     render_report,
 )
-from .schemas import CodeChoice, EligibilityAnswer
+from .schemas import CodeChoice, CodeProposals, EligibilityAnswer
 
 __all__ = [
     "EligibilityEngine",
@@ -569,6 +570,64 @@ class EligibilityEngine:
         ).value
         choice.exclusion_code = self.valid_code(choice.exclusion_code)
         return choice
+
+    def propose_codes(self, record_id: int, note: str = "") -> CodeProposals:
+        """Ask the model what codes the list lacks. One call; adds nothing."""
+        protocol_text, _ = self._protocol()
+        record = self.db.query_one(
+            f"SELECT {_RECORD_COLUMNS} FROM record WHERE id = ?", (record_id,))
+        if record is None:
+            raise EligibilityError(f"There is no record {record_id}.")
+        report_text, _ = render_report(
+            self._pages(record_id),
+            max_chars=self.settings.max_report_chars,
+            head_pages=self.settings.head_pages,
+        )
+        return self.client.ask(
+            "fulltext:propose_codes",
+            system=propose_codes_system(protocol_text, self.project.exclusion_codes()),
+            user=code_user(dict(record), report_text, note),
+            schema=CodeProposals,
+            entity="record",
+            entity_id=record_id,
+            max_tokens=self.settings.max_tokens,
+        ).value
+
+    def judged_by_ai_only(self) -> list[int]:
+        """Reports the AI kept or left unclear and no human has settled.
+
+        These are the ones a new exclusion code could change. An exclusion
+        already stands under an earlier code, and a human decision is final.
+        """
+        return [
+            int(r["record_id"]) for r in self.db.query(
+                "SELECT record_id FROM fulltext_status "
+                "WHERE source = 'ai' AND decision <> 'exclude' ORDER BY record_id")
+        ]
+
+    def reopen_for_new_codes(self, *, actor: str | None = None) -> int:
+        """Put those reports back in line for assessment under the new list.
+
+        The earlier assessments stay in the decision history; only the
+        standing decision is withdrawn, so the next run asks again.
+        """
+        ids = self.judged_by_ai_only()
+        with self.db.transaction():
+            for record_id in ids:
+                self.db.execute(
+                    "DELETE FROM fulltext_status WHERE record_id = ?", (record_id,))
+                self.db.execute(
+                    "UPDATE review_queue SET resolved_at = ?, resolution = ? "
+                    "WHERE record_id = ? AND stage = 'fulltext' AND resolved_at IS NULL",
+                    (utc_now(), "reassess under amended codes", record_id),
+                )
+            if ids:
+                self.audit.log(
+                    "fulltext", "reopened_for_new_codes",
+                    detail={"n": len(ids), "record_ids": ids},
+                    actor=actor or self.audit.actor,
+                )
+        return len(ids)
 
     def resolve(
         self,

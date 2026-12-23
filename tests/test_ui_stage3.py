@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("PySide6", reason="the desktop interface is optional")
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from slr_studio.ai import AIClient, MockProvider  # noqa: E402
@@ -327,7 +328,7 @@ class TestFullTextPage:
             "AND reviewer_role = 'human'", (rid,))
         assert "named by the AI" in reason
 
-    @pytest.mark.parametrize("code,answer", [("E1", "No"), ("", "Yes")])
+    @pytest.mark.parametrize("code,answer", [("E1", "No"), ("", "No")])
     def test_nothing_is_recorded_unless_a_code_is_confirmed(
         self, assessed, qt_app, monkeypatch, code, answer
     ):
@@ -337,6 +338,43 @@ class TestFullTextPage:
         assert window.project.db.scalar(
             "SELECT decision FROM fulltext_status WHERE record_id = ?", (rid,)) == "include"
         assert page.exclude_button.isEnabled() and page.queue_list.isEnabled()
+
+    def test_adding_codes_amends_the_protocol_and_rechecks(self, assessed, qt_app, monkeypatch):
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+        from slr_studio.ui.dialogs import NewCodesDialog
+
+        window, page = assessed
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("", True))
+        monkeypatch.setattr("slr_studio.ui.pages.fulltext_page.QMessageBox.question",
+                            lambda *a, **k: QMessageBox.StandardButton.Yes)
+
+        def choose(dialog):
+            assert "meets the inclusion criteria" in " ".join(
+                w.text() for w in dialog.findChildren(type(page.code_note)))
+            assert dialog.codes() == []  # nothing is ticked for the reviewer
+            dialog.rows[0][0].setChecked(True)
+            dialog.reason_edit.setText("Two reports share a sample")
+            return True
+
+        monkeypatch.setattr(NewCodesDialog, "exec", choose)
+        codes = len(window.project.exclusion_codes())
+        page.queue_list.setCurrentRow(0)
+        page._propose_codes()
+        page._code_task.wait(5000)
+        for _ in range(5):
+            qt_app.processEvents()
+        assert len(window.project.exclusion_codes()) == codes + 1
+        assert window.project.exclusion_codes()[-1]["label"] == "Duplicate dataset"
+        assert window.project.protocol.current().version == 2
+        assert "Duplicate dataset" in window.project.protocol.current().content
+        assert page.code_combo.findText("Duplicate dataset", Qt.MatchContains) > 0
+        # Both AI inclusions are back in line, and a run settles them again.
+        assert "2 still to assess" in page.status_label.text()
+        page._run()
+        settle(page, qt_app)
+        assert page.queue_list.count() == 2
+        assert window.project.audit.verify() == []
 
     def test_the_code_on_file_is_selected_automatically(self, assessed, qt_app):
         window, page = assessed

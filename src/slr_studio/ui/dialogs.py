@@ -38,6 +38,7 @@ __all__ = [
     "ProtocolDialog",
     "CostDialog",
     "FrameworkDialog",
+    "NewCodesDialog",
     "confirm_cost",
 ]
 
@@ -1058,6 +1059,88 @@ class ModelSettingsDialog(QDialog):
                 return
         self._save_key()
         super().accept()
+
+
+class NewCodesDialog(QDialog):
+    """Choose and edit the exclusion codes the AI proposes, and say why."""
+
+    def __init__(self, proposals, *, amending: bool, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Add exclusion codes")
+        self.setMinimumWidth(680)
+        layout = QVBoxLayout(self)
+        if proposals.comment:
+            comment = QLabel(f"The AI says: {proposals.comment}")
+            comment.setTextFormat(Qt.TextFormat.PlainText)
+            comment.setWordWrap(True)
+            comment.setObjectName("blockerLabel")
+            layout.addWidget(comment)
+        intro = QLabel(
+            "Tick the codes to add, and edit the wording as you need. A code is a "
+            "rule for every report in the review, not a way to remove one paper.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        self.rows: list[tuple[QCheckBox, QLineEdit, QPlainTextEdit]] = []
+        for label, definition in [
+            *((c.label, c.definition) for c in proposals.codes[:5]), ("", "")
+        ]:
+            tick = QCheckBox()
+            name = QLineEdit(label)
+            name.setPlaceholderText("Or write your own: a short name")
+            text = QPlainTextEdit(definition)
+            text.setPlaceholderText("What it rules out, in one sentence")
+            text.setFixedHeight(54)
+            row = QHBoxLayout()
+            row.addWidget(tick, 0, Qt.AlignmentFlag.AlignTop)
+            column = QVBoxLayout()
+            column.addWidget(name)
+            column.addWidget(text)
+            row.addLayout(column, 1)
+            layout.addLayout(row)
+            self.rows.append((tick, name, text))
+
+        self.amending = amending
+        self.reason_edit = QLineEdit()
+        self.reason_edit.setPlaceholderText("Why is the list being extended?")
+        if amending:
+            note = QLabel(
+                "The protocol is locked, so this is recorded as an amendment made "
+                "after the data were seen, and your Methods section reports it "
+                "with this reason:")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+            layout.addWidget(self.reason_edit)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.add_button = buttons.addButton(
+            "Add and amend the protocol" if amending else "Add the codes",
+            QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        make_scrollable(self)
+
+    def codes(self) -> list[dict[str, str]]:
+        return [
+            {"label": name.text().strip(), "definition": text.toPlainText().strip()}
+            for tick, name, text in self.rows if tick.isChecked()
+        ]
+
+    def reason(self) -> str:
+        return self.reason_edit.text().strip()
+
+    def _accept(self) -> None:
+        codes = self.codes()
+        if not codes:
+            problem = "Tick at least one code to add."
+        elif any(not c["label"] or not c["definition"] for c in codes):
+            problem = "Each ticked code needs a short name and a definition."
+        elif self.amending and not self.reason():
+            problem = "Say why the list is being extended. Methods reports it."
+        else:
+            self.accept()
+            return
+        QMessageBox.information(self, "Not added yet", problem)
 
 
 class ProtocolDialog(QDialog):

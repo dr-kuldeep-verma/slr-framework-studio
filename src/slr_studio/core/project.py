@@ -331,6 +331,56 @@ class Project:
             )
         ]
 
+    def add_exclusion_codes(
+        self, codes: list[dict[str, str]], *, reason: str = "", actor: str | None = None
+    ) -> list[str]:
+        """Add codes at the end of the ladder; amend the protocol if it is locked.
+
+        ``codes`` hold a label and a definition; the code itself (E9, E10...)
+        is assigned, never reusing one. Both the codes and the amendment are
+        stored, or neither is.
+        """
+        import re
+
+        from .protocol import ProtocolError
+
+        rows = [(str(c.get("label", "")).strip(), str(c.get("definition", "")).strip())
+                for c in codes]
+        if not rows or any(not label or not definition for label, definition in rows):
+            raise ProtocolError("Each new code needs a short name and a definition.")
+        existing = [dict(r) for r in self.db.query("SELECT * FROM exclusion_code")]
+        taken = {c["label"].casefold() for c in existing if c["active"]}
+        for label, _ in rows:
+            if label.casefold() in taken:
+                raise ProtocolError(f"There is already a code called {label!r}.")
+            taken.add(label.casefold())
+        locked = self.protocol.is_locked()
+        if locked and not reason.strip():
+            raise ProtocolError("Say why the codes are being added: the protocol is locked.")
+        number = max([int(m.group(1)) for c in existing
+                      if (m := re.fullmatch(r"E(\d+)", c["code"]))] or [0])
+        position = max([c["position"] for c in existing] or [0])
+        added: list[str] = []
+        with self.db.transaction():
+            for label, definition in rows:
+                number, position = number + 1, position + 1
+                self.db.insert("exclusion_code", {
+                    "code": f"E{number}", "label": label,
+                    "definition": definition, "position": position,
+                })
+                added.append(f"E{number}")
+            self.audit.log(
+                "project", "exclusion_codes_added", entity="exclusion_code",
+                entity_id=added[0],
+                detail={"codes": [{"code": c, "label": label, "definition": d}
+                                  for c, (label, d) in zip(added, rows)],
+                        "reason": reason.strip()},
+                actor=actor or self.audit.actor,
+            )
+            if locked:
+                self.protocol.lock(actor=actor, reason=reason)
+        return added
+
     # -- counts used by the UI and the PRISMA diagram ----------------------
 
     def counts(self) -> dict[str, int]:

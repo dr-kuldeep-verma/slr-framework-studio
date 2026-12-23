@@ -25,9 +25,10 @@ from PySide6.QtWidgets import (
 
 from ...ai.client import AIClient
 from ...ai.settings import load_settings, provider_from_settings
+from ...core.protocol import ProtocolError
 from ...fulltext import EligibilityEngine, EligibilitySettings
 from ...fulltext.engine import EligibilityError
-from ..dialogs import confirm_cost
+from ..dialogs import NewCodesDialog, confirm_cost
 from ..widgets import FlowLayout, SimpleTable, section_label
 from ..workers import Task
 from .base import StagePage
@@ -135,6 +136,12 @@ class FullTextPage(StagePage):
         self.code_combo = QComboBox()
         self.code_combo.setMinimumWidth(190)
         decision_row.addWidget(self.code_combo)
+        self.new_codes_button = QPushButton("Add codes (AI)…")
+        self.new_codes_button.setToolTip(
+            "The AI proposes exclusion codes your list lacks (one call). You "
+            "choose and edit them; the protocol is amended with your reason.")
+        self.new_codes_button.clicked.connect(self._propose_codes)
+        decision_row.addWidget(self.new_codes_button)
         self.note_edit = QLineEdit()
         self.note_edit.setPlaceholderText("Reason (recorded with your decision)")
         decision_row.addWidget(self.note_edit, 1)
@@ -300,7 +307,8 @@ class FullTextPage(StagePage):
 
     def _deciding(self, on: bool) -> None:
         for widget in (self.include_button, self.exclude_button, self.unclear_button,
-                       self.queue_list, self.code_combo, self.note_edit):
+                       self.queue_list, self.code_combo, self.note_edit,
+                       self.new_codes_button):
             widget.setEnabled(on)
 
     def _code_failed(self, message: str) -> None:
@@ -318,13 +326,22 @@ class FullTextPage(StagePage):
             return
         index = self.code_combo.findData(choice.exclusion_code) if choice.exclusion_code else -1
         if index < 0:
-            self.code_note.setText("No code fits. Choose one, or Other with a reason.")
-            QMessageBox.information(
+            self.code_note.setText(
+                "No code fits. The report may belong in the review; otherwise "
+                "choose a code, Other with a reason, or Add codes (AI)…")
+            answer = QMessageBox.question(
                 self, "No exclusion code fits",
                 "The AI found no code this report fails"
                 + (f": {choice.reason}" if choice.reason else ".")
-                + "\n\nNothing was recorded. Choose a code from the list, or "
-                "'Other' with the reason, or reconsider the exclusion.")
+                + "\n\nNothing was recorded. A report that fails no criterion "
+                "normally belongs in the review: press No, then Include.\n\n"
+                "If your list is missing a rule that should apply to every "
+                "report, shall the AI propose new codes?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self._propose_codes()
             return
         self.code_combo.setCurrentIndex(index)
         self.code_note.setText(f"Selected by the AI: {choice.reason}")
@@ -337,6 +354,77 @@ class FullTextPage(StagePage):
             self._record(record_id, "exclude", choice.exclusion_code,
                          note or f"{choice.reason} (code named by the AI, "
                          "confirmed by the reviewer)".strip())
+
+    # -- new codes ---------------------------------------------------------
+
+    def _propose_codes(self) -> None:
+        row = self.queue_list.currentRow()
+        if self.project is None or not (0 <= row < len(self._queue)):
+            return
+        if any(t is not None and t.isRunning() for t in (self._task, self._code_task)):
+            QMessageBox.information(
+                self, "Add exclusion codes",
+                "Wait for the AI to finish, or press Stop, then try again.")
+            return
+        note, ok = QInputDialog.getText(
+            self, "Add exclusion codes",
+            "What should the new code rule out? (You can leave this empty.)",
+            text=self.note_edit.text().strip())
+        if not ok:
+            return
+        try:
+            engine = self._engine()
+        except Exception as exc:
+            QMessageBox.warning(self, "Add exclusion codes", str(exc))
+            return
+        self._deciding(False)
+        self.code_note.setText("The AI is looking for rules your list lacks…")
+        task = Task(engine.propose_codes, self._queue[row]["record_id"], note.strip())
+        task.succeeded.connect(self._codes_proposed)
+        task.failed.connect(self._proposal_failed)
+        self._code_task = task
+        task.start()
+
+    def _proposal_failed(self, message: str) -> None:
+        self._deciding(bool(self._queue))
+        self.code_note.setText("")
+        QMessageBox.warning(self, "Add exclusion codes",
+                            f"The AI could not propose codes: {message}")
+
+    def _codes_proposed(self, proposals) -> None:
+        self._deciding(bool(self._queue))
+        self.code_note.setText("")
+        if self.project is None:
+            return
+        dialog = NewCodesDialog(
+            proposals, amending=self.project.protocol.is_locked(), parent=self)
+        if dialog.exec():
+            self._add_codes(dialog.codes(), dialog.reason())
+
+    def _add_codes(self, codes: list[dict[str, str]], reason: str) -> None:
+        try:
+            added = self.project.add_exclusion_codes(codes, reason=reason)
+        except ProtocolError as exc:
+            QMessageBox.warning(self, "The codes were not added", str(exc))
+            return
+        engine = self._engine()
+        earlier = len(engine.judged_by_ai_only())
+        if earlier:
+            answer = QMessageBox.question(
+                self, "Check the earlier reports too?",
+                f"Added {', '.join(added)}. Reports assessed from now on use the "
+                f"longer list.\n\n{earlier} report(s) were kept or left unclear "
+                "before it existed. For the review to treat every report alike "
+                "they need assessing again. That is about "
+                f"{earlier} more calls when you press Assess retrieved reports; "
+                "nothing is sent now. Your own decisions and existing exclusions "
+                "stay as they are.\n\nPut them back in line?",
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                engine.reopen_for_new_codes()
+        self.status_message.emit(f"Added {', '.join(added)} to the exclusion codes.")
+        self.refresh()
+        self.data_changed.emit()
 
     def _record(self, record_id: int, decision: str, code: str, reason: str) -> None:
         if decision == "exclude" and code == OTHER_CODE and not reason:
@@ -410,7 +498,8 @@ class FullTextPage(StagePage):
         )
 
         cited = next(
-            (a for a in assessments if a["reviewer_role"] == "assessor" and a["quote_page"]),
+            (a for a in reversed(assessments)  # the latest, after a reassessment
+             if a["reviewer_role"] == "assessor" and a["quote_page"]),
             None,
         )
         if cited is None:
@@ -503,7 +592,8 @@ class FullTextPage(StagePage):
                 )
             )
         has_items = bool(self._queue)
-        for button in (self.include_button, self.exclude_button, self.unclear_button):
+        for button in (self.include_button, self.exclude_button, self.unclear_button,
+                       self.new_codes_button):
             button.setEnabled(has_items)
         if has_items:
             self.queue_list.setCurrentRow(0)
