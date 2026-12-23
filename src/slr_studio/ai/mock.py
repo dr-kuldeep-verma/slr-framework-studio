@@ -182,6 +182,8 @@ class MockProvider(Provider):
             return "extractor"
         if "checking one sentence" in head:
             return "direction"
+        if "giving a second and last look" in head:
+            return "assessor"
         if "proposing additional exclusion codes" in head:
             return "propose_codes"
         if "naming the exclusion code" in head:

@@ -488,3 +488,105 @@ class TestAddingCodes:
         assert [r["id"] for r in engine.pending_records()] == [kept[1]]
         assert len(engine.decisions_for(kept[1])) == history
         assert engine.review_queue() == []
+
+
+class TestClearingTheQueue:
+    def test_a_word_split_by_a_soft_hyphen_is_still_found(self):
+        from slr_studio.fulltext.pdf import find_quote, locate_quote_span
+
+        text = "evidence that hotel advertise\u00ad\nments featuring a sum\u00admary work"
+        quote = "hotel advertisements featuring a summary"
+        assert find_quote(quote, [(7, text)], 7).on_cited_page
+        start, end = locate_quote_span(text, quote)
+        assert text[start:end].startswith("hotel") and text[start:end].endswith("mary")
+        hyphen = "the best option from a ChatGPT-\ngenerated list, for travel- related use"
+        for words in ("option from a ChatGPT-generated list", "list for travel-related use"):
+            assert find_quote(words, [(7, hyphen)], 7).on_cited_page
+            assert locate_quote_span(hyphen, words)
+        assert not find_quote("hotel advertisements never helped anybody", [(7, text)], 7).found
+
+    def test_rechecking_sends_a_found_quotation_where_it_belongs(self, retrieved):
+        engine = engine_for(retrieved)
+        engine.run(actor="human:test")
+        rid = engine.inclusions_to_confirm()[0]
+        # As the old check left it.
+        retrieved.db.execute("UPDATE fulltext_decision SET quote_verified = 0, "
+                             "quote_found_on = NULL WHERE record_id = ?", (rid,))
+        retrieved.db.execute("UPDATE review_queue SET reason = 'quote_failed' "
+                             "WHERE record_id = ? AND stage = 'fulltext'", (rid,))
+        assert rid not in engine.inclusions_to_confirm()
+        assert engine.recheck_quotes() == 1
+        assert rid in engine.inclusions_to_confirm()
+        assert engine.recheck_quotes() == 0
+        # Words that really are absent stay with the reviewer.
+        retrieved.db.execute("UPDATE fulltext_decision SET quote_verified = 0, "
+                             "quote = 'words that nobody ever wrote down' "
+                             "WHERE record_id = ?", (rid,))
+        retrieved.db.execute("UPDATE review_queue SET reason = 'quote_failed' "
+                             "WHERE record_id = ? AND resolved_at IS NULL", (rid,))
+        assert engine.recheck_quotes() == 0
+
+    def test_inclusions_are_accepted_together_and_stay_the_ais(self, retrieved):
+        retrieved.update_info(inclusion_criteria="- IC1 People: x\n- IC2 Tool: y\n- IC3 Data: z")
+        engine = engine_for(retrieved)
+        engine.run(actor="human:test")
+        assert engine.inclusion_codes() == "IC1–IC3"
+        assert engine.accept_inclusions(keep=1) == 1
+        assert len(engine.inclusions_to_confirm()) == 1
+        rows = retrieved.db.query("SELECT source, review_reason FROM fulltext_status "
+                                  "WHERE needs_review = 0")
+        assert [r["source"] for r in rows] == ["ai"] and "IC1–IC3" in rows[0]["review_reason"]
+        assert engine.accept_inclusions() == 1 and engine.review_queue() == []
+        assert retrieved.audit.verify() == []
+
+    def test_a_second_look_settles_the_unclear_with_a_code(self, retrieved):
+        from slr_studio.ai.base import LLMResponse
+
+        engine = engine_for(retrieved)
+        engine.run(actor="human:test")
+        rid = engine.inclusions_to_confirm()[0]
+        quote = retrieved.db.scalar(
+            "SELECT quote FROM fulltext_decision WHERE record_id = ?", (rid,))
+        page = retrieved.db.scalar(
+            "SELECT quote_page FROM fulltext_decision WHERE record_id = ?", (rid,))
+        engine.resolve(rid, "unclear", reason="which tool was used")
+        seen = {}
+
+        class Decides(MockProvider):
+            def complete(self, *, system, user, **kwargs):
+                seen["system"], seen["user"] = system, user
+                response = super().complete(system=system, user=user, **kwargs)
+                import dataclasses
+                import json
+                return dataclasses.replace(response, text=json.dumps({
+                    "decision": "exclude", "exclusion_code": "E1", "reason": "Not shown.",
+                    "quote": quote, "quote_page": page}))
+
+        assert LLMResponse
+        second = engine_for(retrieved, Decides())
+        outcome = second.run(actor="human:test", second_look=True)
+        assert outcome.n_done == 1 and "which tool was used" in seen["user"]
+        row = retrieved.db.query_one(
+            "SELECT decision, exclusion_code, source FROM fulltext_status WHERE record_id = ?",
+            (rid,))
+        assert tuple(row) == ("exclude", "E1", "ai")
+        assert rid not in [q["record_id"] for q in second.review_queue()]
+        assert second.unclear_to_settle() == []
+
+    def test_a_provider_that_gives_up_does_not_leave_a_run_running(self, retrieved):
+        from slr_studio.ai.base import AuthenticationError
+
+        class Refuses(MockProvider):
+            def complete(self, **kwargs):
+                raise AuthenticationError("signed out")
+
+        with pytest.raises(AuthenticationError):
+            engine_for(retrieved, Refuses()).run(actor="human:test")
+        assert retrieved.db.scalar("SELECT status FROM fulltext_run") == "failed"
+
+    def test_retrieval_stops_nagging_once_assessment_has_begun(self, retrieved):
+        from slr_studio.core.next_step import next_step
+
+        assert next_step(retrieved).page == "Retrieve"
+        engine_for(retrieved).run(actor="human:test")
+        assert next_step(retrieved).page == "Full-text"

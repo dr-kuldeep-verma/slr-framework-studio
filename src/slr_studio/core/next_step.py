@@ -237,7 +237,10 @@ def next_step(project) -> NextStep:
     sought = int(ft.get("n_sought") or 0)
     accounted = sum(int(ft.get(k) or 0) for k in ("n_retrieved", "n_not_retrieved",
                                                   "n_abstract_only"))
-    if sought and accounted < sought and not extraction_started:
+    # Once full texts are being assessed the reviewer has moved on from
+    # retrieval; what is unaccounted for is raised again before exporting.
+    assessing = _one(db, "SELECT COUNT(*) FROM fulltext_status")
+    if sought and accounted < sought and not extraction_started and not assessing:
         return NextStep(
             "Retrieve",
             "Get the full texts",
@@ -256,7 +259,7 @@ def next_step(project) -> NextStep:
             ],
             progress=f"{accounted} of {sought} accounted for",
         )
-    if int(ft.get("n_unmatched_pdfs") or 0) and not extraction_started:
+    if int(ft.get("n_unmatched_pdfs") or 0) and not extraction_started and not assessing:
         return NextStep(
             "Retrieve",
             "Match the leftover PDFs by hand",
@@ -279,9 +282,11 @@ def next_step(project) -> NextStep:
             "Full-text",
             "Decide the full texts waiting for you",
             progress=f"{ft.get('n_awaiting_review')} waiting",
-            steps=["Open Needs your decision, read the AI's reasons and quoted "
-                   "passages, and press Include in the review, Exclude or "
-                   "Still unclear."],
+            steps=["Press Let the AI settle the unsure ones… if any are unclear.",
+                   "Press Accept all inclusions… to add the AI's inclusions "
+                   "together, keeping a random few to check yourself.",
+                   "Decide the rest on Needs your decision: Include in the "
+                   "review, or Exclude."],
         )
 
     # -- extraction -------------------------------------------------------------
@@ -359,6 +364,14 @@ def next_step(project) -> NextStep:
             "Gap Finder", "Find the research gaps",
             steps=["Press Find the gaps, then accept or reject each one.",
                    "Press Export register and agenda."],
+        )
+    if sought and accounted < sought:
+        return NextStep(
+            "Retrieve",
+            "Account for the reports you could not get",
+            "PRISMA reports how many full texts were not retrieved, and why.",
+            ["Press Mark the rest as not retrieved… and give the reason."],
+            progress=f"{accounted} of {sought} accounted for",
         )
     exports = project.root / "exports"
     made = [p for p in exports.glob("*") if p.is_file()] if exports.exists() else []

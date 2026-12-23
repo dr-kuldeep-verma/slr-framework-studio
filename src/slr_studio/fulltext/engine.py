@@ -17,10 +17,12 @@ borderline goes in front of a human rather than through.
 from __future__ import annotations
 
 import json
+import random
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..ai.base import ProviderError, RateLimitError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from .pdf import PdfPage, find_quote
@@ -32,6 +34,8 @@ from .prompts import (
     eligibility_user,
     propose_codes_system,
     render_report,
+    second_look_system,
+    second_look_user,
 )
 from .schemas import CodeChoice, CodeProposals, EligibilityAnswer
 
@@ -44,6 +48,9 @@ __all__ = [
 
 ProgressFn = Callable[[int, int, str], None]
 StopFn = Callable[[], bool]
+
+#: A second look sends the whole report; only a book would be cut at this.
+SECOND_LOOK_CHARS = 250_000
 
 
 class EligibilityError(RuntimeError):
@@ -212,12 +219,15 @@ class EligibilityEngine:
         on_progress: ProgressFn | None = None,
         should_stop: StopFn | None = None,
         limit: int | None = None,
+        second_look: bool = False,
     ) -> FullTextOutcome:
         actor = actor or self.audit.actor
         protocol_text, protocol_id = self._protocol()
         system = assessor_system(protocol_text, self.project.exclusion_codes())
 
-        records = self.pending_records()
+        records = self.unclear_to_settle() if second_look else self.pending_records()
+        if second_look:
+            system = second_look_system(protocol_text, self.project.exclusion_codes())
         if limit is not None:
             records = records[:limit]
 
@@ -233,7 +243,9 @@ class EligibilityEngine:
                 "temperature": self.client.temperature,
                 "prompt_version": PROMPT_VERSION,
                 "protocol_version": protocol_id,
-                "settings": json.dumps(self.settings.as_dict()),
+                "settings": json.dumps(
+                    self.settings.as_dict() | {"second_look": second_look}),
+                "note": "Second look at unclear reports" if second_look else "",
                 "n_records": len(records),
             },
         )
@@ -248,10 +260,21 @@ class EligibilityEngine:
                 )
                 break
             try:
-                self._assess(run_id, record, system, outcome, actor)
-            except BudgetExceeded as exc:
+                self._assess(run_id, record, system, outcome, actor, second_look)
+            except (BudgetExceeded, RateLimitError) as exc:
                 outcome.status = "paused"
                 outcome.messages.append(str(exc))
+                break
+            except ProviderError as exc:
+                if not exc.retryable:
+                    # Otherwise the run is listed as "running" for ever.
+                    self.db.execute(
+                        "UPDATE fulltext_run SET status = 'failed', finished_at = ?, "
+                        "n_done = ?, note = ? WHERE id = ?",
+                        (utc_now(), outcome.n_done, str(exc)[:500], run_id))
+                    raise
+                outcome.status = "paused"
+                outcome.messages.append(f"The provider kept failing ({exc}).")
                 break
             outcome.n_done = index
             if on_progress:
@@ -294,18 +317,20 @@ class EligibilityEngine:
         system: str,
         outcome: FullTextOutcome,
         actor: str,
+        second_look: bool = False,
     ) -> None:
         record_id = record["id"]
         pages = self._pages(record_id)
         report_text, shown = render_report(
             pages,
-            max_chars=self.settings.max_report_chars,
+            max_chars=SECOND_LOOK_CHARS if second_look else self.settings.max_report_chars,
             head_pages=self.settings.head_pages,
         )
         result = self.client.ask(
-            "fulltext:assess",
+            "fulltext:second_look" if second_look else "fulltext:assess",
             system=system,
-            user=eligibility_user(record, report_text),
+            user=(second_look_user(record, report_text, self._doubt(record_id))
+                  if second_look else eligibility_user(record, report_text)),
             schema=EligibilityAnswer,
             entity="record",
             entity_id=record_id,
@@ -338,6 +363,8 @@ class EligibilityEngine:
                 answer, result.ai_call_id, location,
             )
             needs_review, reason, queue_reason = self._triage(answer, location)
+            if second_look:
+                self._close_queue(record_id, f"second look: {answer.decision}")
             self._set_status(
                 record_id, answer.decision, answer.exclusion_code, "ai",
                 self.client.provider.model,
@@ -346,6 +373,131 @@ class EligibilityEngine:
             if needs_review:
                 self._queue(record_id, queue_reason, run_id, reason)
                 outcome.n_queued += 1
+
+    # -- the unclear ones --------------------------------------------------
+
+    def unclear_to_settle(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.db.query(
+            f"SELECT {_RECORD_COLUMNS} FROM record r "
+            "JOIN fulltext_status f ON f.record_id = r.id "
+            "WHERE r.active = 1 AND f.decision = 'unclear' ORDER BY r.id")]
+
+    def _doubt(self, record_id: int) -> str:
+        reasons = [d["reason"] for d in self.decisions_for(record_id)
+                   if d["decision"] == "unclear"]
+        return reasons[-1] if reasons else "(not recorded)"
+
+    def estimate_second_look(self) -> CostEstimate:
+        protocol_text, _ = self._protocol()
+        system = second_look_system(protocol_text, self.project.exclusion_codes())
+        prompts = []
+        for record in self.unclear_to_settle():
+            text, _ = render_report(self._pages(record["id"]), max_chars=SECOND_LOOK_CHARS)
+            prompts.append((system, second_look_user(record, text, self._doubt(record["id"]))))
+        return self.client.estimate(
+            prompts, schema=EligibilityAnswer, expected_completion_tokens=220)
+
+    def _close_queue(self, record_id: int, resolution: str) -> None:
+        self.db.execute(
+            "UPDATE review_queue SET resolved_at = ?, resolution = ? "
+            "WHERE record_id = ? AND stage = 'fulltext' AND resolved_at IS NULL",
+            (utc_now(), resolution, record_id))
+
+    # -- quotations --------------------------------------------------------
+
+    def recheck_quotes(self) -> int:
+        """Check again, without the AI, quotations that were not found.
+
+        The check learns to read more PDFs over time (words split by a soft
+        hyphen were once missed). Where the words are there after all, the
+        report goes where it would have gone: an inclusion to be confirmed,
+        an exclusion accepted, an unclear one still unclear.
+        """
+        fixed = 0
+        rows = self.db.query(
+            "SELECT f.record_id, f.decision FROM fulltext_status f "
+            "WHERE f.source = 'ai' AND EXISTS (SELECT 1 FROM review_queue q "
+            "  WHERE q.record_id = f.record_id AND q.stage = 'fulltext' "
+            "  AND q.reason = 'quote_failed' AND q.resolved_at IS NULL)")
+        for row in rows:
+            record_id = row["record_id"]
+            stored = self.db.query_one(
+                "SELECT * FROM fulltext_decision WHERE record_id = ? "
+                "AND reviewer_role = 'assessor' ORDER BY id DESC LIMIT 1", (record_id,))
+            if stored is None or not stored["quote"] or stored["quote_verified"]:
+                continue
+            location = find_quote(
+                stored["quote"],
+                [PdfPage(page_no=p["page_no"], text=p["text"]) for p in self._pages(record_id)],
+                stored["quote_page"])
+            if not location.on_cited_page:
+                continue
+            answer = EligibilityAnswer(**{k: stored[k] for k in (
+                "decision", "exclusion_code", "reason", "quote", "quote_page")})
+            needs_review, reason, queue_reason = self._triage(answer, location)
+            with self.db.transaction():
+                self.db.execute(
+                    "UPDATE fulltext_decision SET quote_verified = 1, quote_found_on = ?, "
+                    "verify_detail = '' WHERE id = ?", (location.page_no, stored["id"]))
+                self.db.execute(
+                    "UPDATE fulltext_status SET needs_review = ?, review_reason = ? "
+                    "WHERE record_id = ?", (int(needs_review), reason, record_id))
+                self._close_queue(record_id, "quotation found on rechecking")
+                if needs_review:
+                    self._queue(record_id, queue_reason, None, reason)
+                self.audit.log(
+                    "fulltext", "quote_rechecked", entity="record", entity_id=record_id,
+                    detail={"page": location.page_no, "decision": stored["decision"]})
+            fixed += 1
+        return fixed
+
+    # -- accepting inclusions together -------------------------------------
+
+    def inclusion_codes(self) -> str:
+        """The inclusion criteria an included report meets: "IC1–IC5".
+
+        Every one has to be met, so this is the same for each included
+        report. "all inclusion criteria" when the protocol does not number
+        them.
+        """
+        codes = re.findall(r"^\W*(I[CN]?\d+)\b",
+                           str(self.project.info().get("inclusion_criteria") or ""), re.M)
+        if not codes:
+            return "all inclusion criteria"
+        return codes[0] if len(codes) == 1 else f"{codes[0]}–{codes[-1]}"
+
+    def inclusions_to_confirm(self) -> list[int]:
+        return [int(r["record_id"]) for r in self.db.query(
+            "SELECT DISTINCT q.record_id FROM review_queue q "
+            "JOIN fulltext_status f ON f.record_id = q.record_id "
+            "WHERE q.stage = 'fulltext' AND q.resolved_at IS NULL "
+            "AND q.reason = 'confirm_inclusion' AND f.decision = 'include' "
+            "AND f.source = 'ai' ORDER BY q.record_id")]
+
+    def accept_inclusions(self, *, keep: int = 0, actor: str | None = None) -> int:
+        """Accept the AI's inclusions together, leaving a random few to check.
+
+        The decision stays the AI's: the reviewer has not read these, and
+        the record does not say they have.
+        """
+        actor = actor or self.audit.actor
+        ids = self.inclusions_to_confirm()
+        kept = sorted(random.Random(len(ids)).sample(ids, min(max(keep, 0), len(ids))))
+        accepted = [i for i in ids if i not in set(kept)]
+        note = f"meets {self.inclusion_codes()}; accepted without individual reading"
+        with self.db.transaction():
+            for record_id in accepted:
+                self.db.execute(
+                    "UPDATE fulltext_status SET needs_review = 0, review_reason = ? "
+                    "WHERE record_id = ?", (note, record_id))
+                self._close_queue(record_id, "accepted in bulk")
+            if accepted:
+                self.audit.log(
+                    "fulltext", "inclusions_accepted", detail={
+                        "n": len(accepted), "criteria": self.inclusion_codes(),
+                        "record_ids": accepted, "kept_for_checking": kept},
+                    actor=actor)
+        return len(accepted)
 
     def _triage(self, answer: EligibilityAnswer, location) -> tuple[bool, str, str]:
         """Decide whether a human has to look at this one, and why."""

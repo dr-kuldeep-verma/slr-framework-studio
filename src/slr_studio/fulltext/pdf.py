@@ -258,6 +258,9 @@ def normalise_for_match(text: str) -> str:
     """
     if not text:
         return ""
+    # A soft hyphen (U+00AD) marks where the typesetter split a word at a line
+    # end. It is not a character of the word, so it goes, with the break.
+    text = re.sub(r"\u00ad\s*", "", text)
     text = _HYPHEN_BREAK_RE.sub(r"\1\2", text)
     text = unicodedata.normalize("NFKD", text)
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
@@ -283,6 +286,11 @@ def _normalised_with_map(text: str) -> tuple[str, list[int]]:
     length = len(text)
     while index < length:
         char = text[index]
+        if char == "\u00ad":  # a word split at a line end: rejoin it
+            index += 1
+            while index < length and text[index].isspace():
+                index += 1
+            continue
         # Hyphen at a line break joins the word: drop both.
         if char in "-‐‑‒–—―":
             ahead = index + 1
@@ -341,10 +349,13 @@ def locate_quote_span(text: str, quote: str) -> tuple[int, int] | None:
     there. Highlighting uses this so the reviewer sees the quoted passage in
     place, line breaks, hyphenation and all.
     """
-    needle = normalise_for_match(quote)
+    needle = normalise_for_match(quote).replace(" ", "")
     if not needle:
         return None
-    haystack, origin = _normalised_with_map(text)
+    spaced, spaced_origin = _normalised_with_map(text)
+    letters = [(c, o) for c, o in zip(spaced, spaced_origin) if c != " "]
+    haystack = "".join(c for c, _ in letters)
+    origin = [o for _, o in letters]
     position = haystack.find(needle)
     if position == -1 or not origin:
         return None
@@ -395,7 +406,9 @@ def find_quote(
     hits = [
         page_no
         for page_no, text in items
-        if normalised in normalise_for_match(text)
+        # Compared without spaces: "ChatGPT-" at a line end followed by
+        # "generated" may be one word or two, and the letters settle it.
+        if normalised.replace(" ", "") in normalise_for_match(text).replace(" ", "")
     ]
     if not hits:
         return QuoteLocation(

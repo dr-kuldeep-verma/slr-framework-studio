@@ -23,6 +23,8 @@ __all__ = [
     "code_system",
     "code_user",
     "propose_codes_system",
+    "second_look_system",
+    "second_look_user",
     "render_report",
     "eligibility_user",
 ]
@@ -78,6 +80,44 @@ def assessor_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -
             _RULES,
         ]
     )
+
+
+def second_look_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -> str:
+    return "\n\n".join(
+        [
+            "You are giving a second and last look to a report whose "
+            "eligibility a first assessment left unsettled, in a systematic "
+            "review that follows PRISMA 2020.",
+            "This time you are given the whole report, and the reviewer wants "
+            "it decided. An exclusion is final and is reported with its reason.",
+            _criteria_block(protocol_text, exclusion_codes),
+            "Rules you must follow:\n"
+            "- Judge only this report against the protocol, not from outside "
+            "knowledge.\n"
+            "- Include it if the report shows that it meets the inclusion "
+            "criteria.\n"
+            "- Exclude it if it fails a code, or if after reading all of it a "
+            "criterion is still not shown to be met: a study whose eligibility "
+            "cannot be established from its own report is not eligible. Name "
+            "the FIRST code concerned, and say in the reason what the report "
+            "does not establish.\n"
+            '- Answer "unclear" only if the text is not the indexed article, '
+            "or cannot be read.\n"
+            "- Copy up to twenty-five words exactly from the report as `quote`: "
+            "the passage that comes closest to settling the question. Give the "
+            "PDF page it is on as `quote_page`. It is checked automatically.\n\n"
+            "Answer with a single JSON object and nothing else:\n"
+            '{"decision": "include" | "exclude" | "unclear", '
+            '"exclusion_code": "<code, or empty when including>", '
+            '"reason": "<one or two sentences>", '
+            '"quote": "<words copied exactly>", "quote_page": <page number>}',
+        ]
+    )
+
+
+def second_look_user(record: dict[str, Any], report_text: str, earlier: str) -> str:
+    return (f"WHAT THE FIRST ASSESSMENT COULD NOT SETTLE: {earlier}\n\n"
+            + eligibility_user(record, report_text))
 
 
 def code_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -> str:

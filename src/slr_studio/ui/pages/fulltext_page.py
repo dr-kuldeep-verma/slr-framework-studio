@@ -54,6 +54,7 @@ class FullTextPage(StagePage):
         self._task: Task | None = None
         self._code_task: Task | None = None
         self._stop = False
+        self._rechecked = None
         self._queue: list[dict] = []
 
         self.status_label = QLabel()
@@ -70,6 +71,17 @@ class FullTextPage(StagePage):
         self.run_button = QPushButton("Assess retrieved reports")
         self.run_button.clicked.connect(self._run)
         controls.addWidget(self.run_button)
+        self.accept_button = QPushButton("Accept all inclusions…")
+        self.accept_button.setToolTip(
+            "Add every report the AI included to the review in one step.")
+        self.accept_button.clicked.connect(self._accept_inclusions)
+        controls.addWidget(self.accept_button)
+        self.settle_button = QPushButton("Let the AI settle the unsure ones…")
+        self.settle_button.setToolTip(
+            "The AI reads each unclear report in full and includes it, or "
+            "excludes it with a code.")
+        self.settle_button.clicked.connect(self._settle_unclear)
+        controls.addWidget(self.settle_button)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
@@ -173,8 +185,8 @@ class FullTextPage(StagePage):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 8, 0, 0)
         layout.addWidget(section_label("The studies the synthesis will be built from"))
-        self.included_table = SimpleTable(["Record", "Year", "Title", "Journal", "DOI"],
-                                          stretch_columns=[2])
+        self.included_table = SimpleTable(["Record", "Meets", "Year", "Title", "Journal", "DOI"],
+                                          stretch_columns=[3])
         layout.addWidget(self.included_table, 1)
 
         layout.addWidget(section_label("Excluded at full text, with reasons"))
@@ -206,6 +218,8 @@ class FullTextPage(StagePage):
 
     def _busy(self, busy: bool) -> None:
         self.run_button.setEnabled(not busy)
+        for button in (self.accept_button, self.settle_button):
+            button.setEnabled(not busy and button.property("wanted") is not False)
         self.stop_button.setEnabled(busy)
         self.progress.setVisible(busy)
         if not busy:
@@ -240,17 +254,75 @@ class FullTextPage(StagePage):
             return
         if not confirm_cost(estimate, "Assess retrieved reports", self):
             return
+        self._start_run(engine)
+
+    def _start_run(self, engine, **options) -> None:
         if self._task is not None and self._task.isRunning():
             return
         self._busy(True)
         task = Task(
-            engine.run, on_progress=self._progress, should_stop=lambda: self._stop
+            engine.run, on_progress=self._progress, should_stop=lambda: self._stop,
+            **options,
         )
         task.succeeded.connect(self._done)
         task.failed.connect(self._failed)
         task.finished.connect(lambda: self._busy(False))
         self._task = task
         task.start()
+
+    def _settle_unclear(self) -> None:
+        if self.project is None:
+            return
+        try:
+            engine = self._engine()
+            n = len(engine.unclear_to_settle())
+            estimate = engine.estimate_second_look() if n else None
+        except Exception as exc:
+            QMessageBox.critical(self, "Cannot do that yet", str(exc))
+            return
+        if not n:
+            QMessageBox.information(self, "Nothing to settle", "No report is unclear.")
+            return
+        answer = QMessageBox.question(
+            self, "Let the AI settle the unsure ones",
+            f"{n} report(s) are unclear. The AI reads each one again, this time "
+            "the whole paper, and either includes it or excludes it under the "
+            "first code it fails. If the paper never shows that it meets a "
+            "criterion, it is excluded under that criterion's code.\n\n"
+            "Only a file that is the wrong paper, or cannot be read, stays with "
+            "you. Its decisions replace the 'unclear', including your own, and "
+            "the AI-use statement reports it.\n\nGo ahead?",
+        )
+        if answer == QMessageBox.StandardButton.Yes and confirm_cost(
+                estimate, "Second look at unsure reports", self):
+            self._start_run(engine, second_look=True)
+
+    def _accept_inclusions(self) -> None:
+        if self.project is None:
+            return
+        engine = self._engine()
+        n = len(engine.inclusions_to_confirm())
+        if not n:
+            QMessageBox.information(
+                self, "Nothing to accept", "No inclusion is waiting for you.")
+            return
+        suggested = min(20, n // 2)
+        keep, ok = QInputDialog.getInt(
+            self, "Accept all inclusions",
+            f"The AI included {n} report(s) as meeting {engine.inclusion_codes()}, "
+            "each with a quotation found on the page it cites. Accepting them "
+            "adds them to the review and to the next step.\n\n"
+            "Your Methods section will say they were accepted together. Checking "
+            "a random few yourself lets you report how often the AI was right.\n\n"
+            "How many should stay here for you to check? (0 accepts all)",
+            suggested, 0, n)
+        if not ok:
+            return
+        accepted = engine.accept_inclusions(keep=keep)
+        self.status_message.emit(
+            f"{accepted} report(s) added to the review; {n - accepted} left for you to check.")
+        self.refresh()
+        self.data_changed.emit()
 
     def _done(self, outcome) -> None:
         self.progress.hide()
@@ -555,6 +627,14 @@ class FullTextPage(StagePage):
             self.blocker_label.show()
             return
 
+        if self.project is not self._rechecked and not (
+                self._task is not None and self._task.isRunning()):
+            self._rechecked = self.project  # once per opened review
+            fixed = engine.recheck_quotes()
+            if fixed:
+                self.status_message.emit(
+                    f"{fixed} quotation(s) once reported missing were found in "
+                    "their reports on rechecking.")
         summary = engine.summary()
         locked = summary["protocol_locked"]
         self.blocker_label.setVisible(not locked)
@@ -581,6 +661,11 @@ class FullTextPage(StagePage):
             )
         )
 
+        for button, n in ((self.accept_button, len(engine.inclusions_to_confirm())),
+                          (self.settle_button, summary.get("n_unclear", 0))):
+            button.setProperty("wanted", bool(n))
+            button.setEnabled(bool(n) and locked and self.run_button.isEnabled())
+
         self._queue = engine.review_queue()
         self.queue_list.clear()
         for item in self._queue:
@@ -600,10 +685,11 @@ class FullTextPage(StagePage):
         else:
             self._show_item(-1)
 
+        meets = engine.inclusion_codes()
         self.included_table.fill(
             [
                 [
-                    f"#{r['id']}", r["year"], r["title"], r["journal"], r["doi"] or "—",
+                    f"#{r['id']}", meets, r["year"], r["title"], r["journal"], r["doi"] or "—",
                 ]
                 for r in engine.included_records()
             ]

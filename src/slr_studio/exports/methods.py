@@ -71,6 +71,7 @@ _TASK_WORDS = {
     "screen:second_look": "a second look at records left unclear at screening",
     "assistant:chat": "an in-application help assistant answering the reviewer's questions about using the software (it made no review decisions)",
     "fulltext:assess": "full-text eligibility assessment",
+    "fulltext:second_look": "a second look, at the whole report, at those left unclear at full text",
     "fulltext:propose_codes": "proposing additional exclusion codes, which the reviewer chose from and edited",
     "fulltext:code": "naming the exclusion code for reports the reviewer excluded at full text",
     "extract:report": "data extraction from included reports",
@@ -359,6 +360,17 @@ def _paragraphs(project) -> list[tuple[str, str]]:
         reasons = "; ".join(
             f"{reason} (n = {n})" for reason, n in counts.exclusion_reasons
         ) or "no exclusions were recorded"
+        n_bulk = db.scalar(
+            "SELECT COUNT(DISTINCT record_id) FROM review_queue WHERE stage = 'fulltext' "
+            "AND resolution = 'accepted in bulk'") or 0
+        n_human = db.scalar(
+            "SELECT COUNT(DISTINCT record_id) FROM fulltext_decision "
+            "WHERE reviewer_role = 'human'") or 0
+        bulk = (
+            f" {n_bulk} of the inclusions proposed by the model were accepted "
+            f"together, without a reviewer reading each one; {n_human} "
+            "report(s) were decided individually by a reviewer."
+        ) if n_bulk else ""
         out.append((
             "Eligibility",
             f"{counts.n_assessed} report(s) were assessed against the "
@@ -367,7 +379,7 @@ def _paragraphs(project) -> list[tuple[str, str]]:
             "verified against the page it was attributed to before the "
             f"judgement was accepted. {counts.n_excluded_fulltext} report(s) "
             f"were excluded, with reasons: {reasons}. "
-            f"{counts.n_included} study(ies) were included."
+            f"{counts.n_included} study(ies) were included.{bulk}"
         ))
 
     if ran["extraction"]:

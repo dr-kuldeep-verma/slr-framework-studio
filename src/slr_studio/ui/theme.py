@@ -298,11 +298,13 @@ QProgressBar {{
     background: {sunken};
     border: none;
     border-radius: 5px;
-    height: 8px;
+    min-height: 24px;
     text-align: center;
-    color: {muted};
+    font-weight: 600;
+    color: {text};
 }}
-QProgressBar::chunk {{ background: {accent}; border-radius: 5px; }}
+/* Pale, because the text is drawn across it and has to stay readable. */
+QProgressBar::chunk {{ background: #a9c3f7; border-radius: 5px; }}
 
 /* -- tables ------------------------------------------------------------ */
 
