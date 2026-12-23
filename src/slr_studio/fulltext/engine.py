@@ -17,14 +17,22 @@ borderline goes in front of a human rather than through.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from .pdf import PdfPage, find_quote
-from .prompts import PROMPT_VERSION, assessor_system, eligibility_user, render_report
-from .schemas import EligibilityAnswer
+from .prompts import (
+    PROMPT_VERSION,
+    assessor_system,
+    code_system,
+    code_user,
+    eligibility_user,
+    render_report,
+)
+from .schemas import CodeChoice, EligibilityAnswer
 
 __all__ = [
     "EligibilityEngine",
@@ -303,6 +311,11 @@ class EligibilityEngine:
             max_tokens=self.settings.max_tokens,
         )
         answer: EligibilityAnswer = result.value
+        if answer.decision == "exclude":
+            # "E4 - not generative AI" means E4; a code the protocol does not
+            # have is left as written, and _triage sends it to the reviewer.
+            answer.exclusion_code = (
+                self.valid_code(answer.exclusion_code) or answer.exclusion_code)
 
         location = find_quote(
             answer.quote,
@@ -348,6 +361,13 @@ class EligibilityEngine:
                 True,
                 "excluded without quoting anything from the report",
                 "quote_failed",
+            )
+        if answer.decision == "exclude" and not self.valid_code(answer.exclusion_code):
+            return (
+                True,
+                f"excluded under {answer.exclusion_code!r}, which is not one of "
+                "the protocol's codes",
+                "unclear",
             )
         if answer.quote and not location.on_cited_page:
             return True, location.detail, "quote_failed"
@@ -493,6 +513,63 @@ class EligibilityEngine:
         )
         return str(row["text"]) if row else ""
 
+    # -- the exclusion code ------------------------------------------------
+
+    def valid_code(self, text: str) -> str:
+        """The one protocol code ``text`` names, or "" if none or several."""
+        named = {
+            code["code"] for code in self.project.exclusion_codes()
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(code['code'])}(?![A-Za-z0-9])",
+                         text or "", re.IGNORECASE)
+        }
+        return named.pop() if len(named) == 1 else ""
+
+    def suggested_code(self, record_id: int) -> tuple[str, str]:
+        """The code already on file for this report, and where it came from.
+
+        Costs nothing: it reads what was written at full text. Title and
+        abstract screening is not used, because the full text may since have
+        settled that doubt. ("", "") when nothing names exactly one code.
+        """
+        for row in reversed(self.decisions_for(record_id)):
+            who = "the AI's" if row["reviewer_role"] == "assessor" else "your"
+            code = self.valid_code(row["exclusion_code"])
+            if code:
+                return code, f"from {who} full-text decision"
+            code = self.valid_code(row["reason"]) if row["decision"] != "include" else ""
+            if code:
+                return code, f"named in {who} full-text reason"
+        return "", ""
+
+    def choose_code(self, record_id: int, note: str = "") -> CodeChoice:
+        """Ask the model which code an exclusion belongs under. One call.
+
+        The reviewer has already decided to exclude; this never changes a
+        decision, and nothing is stored but the logged call. A code the
+        protocol does not have comes back empty.
+        """
+        protocol_text, _ = self._protocol()
+        record = self.db.query_one(
+            f"SELECT {_RECORD_COLUMNS} FROM record WHERE id = ?", (record_id,))
+        if record is None:
+            raise EligibilityError(f"There is no record {record_id}.")
+        report_text, _ = render_report(
+            self._pages(record_id),
+            max_chars=self.settings.max_report_chars,
+            head_pages=self.settings.head_pages,
+        )
+        choice: CodeChoice = self.client.ask(
+            "fulltext:code",
+            system=code_system(protocol_text, self.project.exclusion_codes()),
+            user=code_user(dict(record), report_text, note),
+            schema=CodeChoice,
+            entity="record",
+            entity_id=record_id,
+            max_tokens=self.settings.max_tokens,
+        ).value
+        choice.exclusion_code = self.valid_code(choice.exclusion_code)
+        return choice
+
     def resolve(
         self,
         record_id: int,
@@ -510,6 +587,8 @@ class EligibilityEngine:
                 "An exclusion at full text needs a code: PRISMA reports these "
                 "with their reasons."
             )
+        if decision == "exclude" and exclusion_code == "Other" and not reason.strip():
+            raise EligibilityError("'Other' needs the reason, in a few words.")
         actor = actor or self.audit.actor
         previous = self.db.query_one(
             "SELECT decision, exclusion_code, source FROM fulltext_status "

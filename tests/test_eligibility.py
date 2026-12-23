@@ -415,3 +415,43 @@ class TestPrompt:
 
     def test_the_assessor_is_told_an_exclusion_here_is_final(self):
         assert "final" in assessor_system("p", [])
+
+
+class TestExclusionCodes:
+    def test_a_code_is_recognised_inside_a_phrase(self, retrieved):
+        engine = engine_for(retrieved)
+        assert engine.valid_code("E1 - not empirical") == "E1"
+        assert engine.valid_code("under IC2/e1") == "E1"
+        assert engine.valid_code("E1 or E2") == ""  # which one is not known
+        assert engine.valid_code("E99") == "" and engine.valid_code("") == ""
+
+    def test_the_ai_names_a_code_without_changing_the_decision(self, retrieved):
+        engine = engine_for(retrieved)
+        engine.run(actor="human:test")
+        before = [tuple(r) for r in retrieved.db.query("SELECT * FROM fulltext_status")]
+        rid = before[0][0]
+        choice = engine.choose_code(rid, "it is a scoping review: reports a scoping review")
+        assert choice.exclusion_code == "E1"
+        assert [tuple(r) for r in retrieved.db.query("SELECT * FROM fulltext_status")] == before
+        assert retrieved.db.scalar(
+            "SELECT COUNT(*) FROM ai_call WHERE task = 'fulltext:code'") == 1
+
+    def test_an_exclusion_under_an_unknown_code_comes_to_the_reviewer(self, retrieved):
+        from types import SimpleNamespace
+
+        from slr_studio.fulltext.schemas import EligibilityAnswer
+
+        engine = engine_for(retrieved)
+        found = SimpleNamespace(found=True, on_cited_page=True, detail="")
+        def triage(code):
+            return engine._triage(EligibilityAnswer(
+                decision="exclude", exclusion_code=code, reason="r", quote="q",
+                quote_page=1), found)
+        assert triage("E99")[0] and not triage("E1")[0]
+
+    def test_other_needs_a_reason(self, retrieved):
+        engine = engine_for(retrieved)
+        engine.run(actor="human:test")
+        rid = retrieved.db.scalar("SELECT record_id FROM fulltext_status LIMIT 1")
+        with pytest.raises(EligibilityError, match="needs the reason"):
+            engine.resolve(rid, "exclude", exclusion_code="Other")

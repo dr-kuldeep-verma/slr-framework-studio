@@ -6,9 +6,23 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-__all__ = ["EligibilityAnswer", "MAX_REASON_CHARS"]
+__all__ = ["CodeChoice", "EligibilityAnswer", "MAX_REASON_CHARS"]
 
 MAX_REASON_CHARS = 600
+
+
+class CodeChoice(BaseModel):
+    """Which exclusion code fits a report the reviewer has decided to exclude."""
+
+    exclusion_code: str = Field(default="", description="A code from the list, or empty")
+    reason: str = Field(default="", description="One sentence")
+
+    model_config = {"extra": "ignore"}
+
+    @field_validator("exclusion_code", "reason", mode="before")
+    @classmethod
+    def _as_text(cls, value: object) -> str:
+        return "" if value is None else str(value).strip()[:MAX_REASON_CHARS]
 
 
 class EligibilityAnswer(BaseModel):

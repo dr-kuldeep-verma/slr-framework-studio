@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -33,6 +34,8 @@ from .base import StagePage
 
 __all__ = ["FullTextPage"]
 
+OTHER_CODE = "Other"
+
 _REASON_LABELS = {
     "quote_failed": "Quotation not found",
     "unclear": "Assessor unsure",
@@ -48,6 +51,7 @@ class FullTextPage(StagePage):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._task: Task | None = None
+        self._code_task: Task | None = None
         self._stop = False
         self._queue: list[dict] = []
 
@@ -135,6 +139,10 @@ class FullTextPage(StagePage):
         self.note_edit.setPlaceholderText("Reason (recorded with your decision)")
         decision_row.addWidget(self.note_edit, 1)
         right_layout.addLayout(decision_row)
+        self.code_note = QLabel()
+        self.code_note.setWordWrap(True)
+        self.code_note.setStyleSheet("color: #5b6677;")
+        right_layout.addWidget(self.code_note)
 
         buttons = QHBoxLayout()
         self.include_button = QPushButton("Include in the review")
@@ -259,28 +267,111 @@ class FullTextPage(StagePage):
         row = self.queue_list.currentRow()
         if self.project is None or row < 0 or row >= len(self._queue):
             return
+        if self._code_task is not None and self._code_task.isRunning():
+            return
         item = self._queue[row]
+        code = str(self.code_combo.currentData() or "")
+        if decision == "exclude" and not code:
+            self._find_code(item["record_id"])
+            return
+        self._record(item["record_id"], decision, code, self.note_edit.text().strip())
+
+    def _find_code(self, record_id: int) -> None:
+        """Nothing on file names a code: have the model name it, then confirm."""
+        if self._task is not None and self._task.isRunning():
+            QMessageBox.information(
+                self, "Choose the exclusion code",
+                "The assessment is still running, so the AI cannot be asked for "
+                "the code just now. Choose it from the Exclusion code list.")
+            return
+        note = self.note_edit.text().strip()
+        try:
+            engine = self._engine()
+        except Exception as exc:
+            QMessageBox.warning(self, "Choose the exclusion code", str(exc))
+            return
+        self._deciding(False)
+        self.code_note.setText("Finding the exclusion code…")
+        task = Task(engine.choose_code, record_id, note)
+        task.succeeded.connect(lambda choice: self._code_found(record_id, note, choice))
+        task.failed.connect(self._code_failed)
+        self._code_task = task
+        task.start()
+
+    def _deciding(self, on: bool) -> None:
+        for widget in (self.include_button, self.exclude_button, self.unclear_button,
+                       self.queue_list, self.code_combo, self.note_edit):
+            widget.setEnabled(on)
+
+    def _code_failed(self, message: str) -> None:
+        self._deciding(bool(self._queue))
+        self.code_note.setText("Choose the exclusion code from the list.")
+        QMessageBox.warning(
+            self, "Choose the exclusion code",
+            f"The AI could not name a code: {message}\n\nNothing was recorded. "
+            "Choose the code from the list, then press Exclude.")
+
+    def _code_found(self, record_id: int, note: str, choice) -> None:
+        self._deciding(bool(self._queue))
+        row = self.queue_list.currentRow()
+        if not (0 <= row < len(self._queue)) or self._queue[row]["record_id"] != record_id:
+            return
+        index = self.code_combo.findData(choice.exclusion_code) if choice.exclusion_code else -1
+        if index < 0:
+            self.code_note.setText("No code fits. Choose one, or Other with a reason.")
+            QMessageBox.information(
+                self, "No exclusion code fits",
+                "The AI found no code this report fails"
+                + (f": {choice.reason}" if choice.reason else ".")
+                + "\n\nNothing was recorded. Choose a code from the list, or "
+                "'Other' with the reason, or reconsider the exclusion.")
+            return
+        self.code_combo.setCurrentIndex(index)
+        self.code_note.setText(f"Selected by the AI: {choice.reason}")
+        answer = QMessageBox.question(
+            self, "Exclude this report?",
+            f"Exclusion code: {self.code_combo.currentText()}\n\n{choice.reason}\n\n"
+            "Exclude the report under this code? Press No to choose another.",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._record(record_id, "exclude", choice.exclusion_code,
+                         note or f"{choice.reason} (code named by the AI, "
+                         "confirmed by the reviewer)".strip())
+
+    def _record(self, record_id: int, decision: str, code: str, reason: str) -> None:
+        if decision == "exclude" and code == OTHER_CODE and not reason:
+            reason, ok = QInputDialog.getText(
+                self, "Why is it excluded?",
+                "'Other' needs the reason, in a few words. PRISMA reports it.")
+            reason = (reason or "").strip()
+            if not ok or not reason:
+                return
+        row = self.queue_list.currentRow()
         try:
             self._engine().resolve(
-                item["record_id"], decision,
-                exclusion_code=str(self.code_combo.currentData() or ""),
-                reason=self.note_edit.text().strip(),
+                record_id, decision, exclusion_code=code, reason=reason,
             )
         except EligibilityError as exc:
             QMessageBox.warning(self, "Cannot record that", str(exc))
             return
         self.note_edit.clear()
-        self.status_message.emit(f"Report {item['record_id']} recorded as {decision}.")
+        self.status_message.emit(
+            f"Report {record_id} recorded as {decision}"
+            + (f" under {code}." if decision == "exclude" else "."))
         self.refresh()
         self.data_changed.emit()
+        if self.queue_list.count():
+            self.queue_list.setCurrentRow(min(max(row, 0), self.queue_list.count() - 1))
 
     def _show_item(self, row: int) -> None:
         if row < 0 or row >= len(self._queue):
             self.record_view.clear()
             self.assessment_table.fill([])
             self.page_view.clear()
+            self.code_note.clear()
             return
         item = self._queue[row]
+        self._select_code(item["record_id"])
 
         def esc(value: object) -> str:
             return html.escape("" if value is None else str(value))
@@ -340,6 +431,19 @@ class FullTextPage(StagePage):
         )
         self.page_view.setHtml(_highlight(text, cited["quote"]))
 
+    def _select_code(self, record_id: int) -> None:
+        """Select the code already on file, so Exclude is one press."""
+        code, source = self._engine().suggested_code(record_id)
+        index = self.code_combo.findData(code) if code else -1
+        self.code_combo.setCurrentIndex(max(index, 0))
+        self.code_note.setText(
+            f"{code} selected automatically, {source}. It is used only if you "
+            "press Exclude; change it if another fits better."
+            if index > 0 else
+            "No code on file. If you press Exclude, the AI reads the report "
+            "(one call) and names the code for you to confirm."
+        )
+
     # -- display -----------------------------------------------------------
 
     def refresh(self) -> None:
@@ -353,6 +457,7 @@ class FullTextPage(StagePage):
         self.code_combo.addItem("— none —", "")
         for code in self.project.exclusion_codes():
             self.code_combo.addItem(f"{code['code']} {code['label']}", code["code"])
+        self.code_combo.addItem("Other — give the reason", OTHER_CODE)
 
         try:
             engine = self._engine()

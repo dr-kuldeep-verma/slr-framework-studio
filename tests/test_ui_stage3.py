@@ -293,18 +293,65 @@ class TestFullTextPage:
         assert page.queue_list.count() == before - 1
         assert window.project.audit.verify() == []
 
-    def test_excluding_without_a_code_is_refused(self, assessed, qt_app, monkeypatch):
-        window, page = assessed
-        warned = {}
-        monkeypatch.setattr(
-            "slr_studio.ui.pages.fulltext_page.QMessageBox.warning",
-            lambda *a, **k: warned.setdefault("yes", True),
-        )
+    def _exclude_without_a_code(self, page, qt_app, monkeypatch, code, answer):
+        from PySide6.QtWidgets import QMessageBox
+
+        from slr_studio.fulltext.engine import EligibilityEngine
+        from slr_studio.fulltext.schemas import CodeChoice
+
+        shown = []
+        base = "slr_studio.ui.pages.fulltext_page.QMessageBox."
+        monkeypatch.setattr(base + "question", lambda *a, **k: (
+            shown.append(a[2]), getattr(QMessageBox.StandardButton, answer))[1])
+        monkeypatch.setattr(base + "information", lambda *a, **k: shown.append(a[2]))
+        monkeypatch.setattr(EligibilityEngine, "choose_code", lambda self, rid, note="": (
+            CodeChoice(exclusion_code=code, reason="It has no travellers.")))
         page.queue_list.setCurrentRow(0)
-        page.code_combo.setCurrentIndex(0)  # "— none —"
+        record_id = page._queue[0]["record_id"]
+        assert page.code_combo.currentData() == ""
         page._resolve("exclude")
-        qt_app.processEvents()
-        assert warned
+        page._code_task.wait(5000)
+        for _ in range(5):
+            qt_app.processEvents()
+        return record_id, shown
+
+    def test_excluding_without_a_code_has_the_ai_name_it(self, assessed, qt_app, monkeypatch):
+        window, page = assessed
+        rid, shown = self._exclude_without_a_code(page, qt_app, monkeypatch, "E1", "Yes")
+        assert "E1" in shown[0]
+        row = window.project.db.query_one(
+            "SELECT * FROM fulltext_status WHERE record_id = ?", (rid,))
+        assert (row["decision"], row["exclusion_code"], row["source"]) == ("exclude", "E1", "human")
+        reason = window.project.db.scalar(
+            "SELECT reason FROM fulltext_decision WHERE record_id = ? "
+            "AND reviewer_role = 'human'", (rid,))
+        assert "named by the AI" in reason
+
+    @pytest.mark.parametrize("code,answer", [("E1", "No"), ("", "Yes")])
+    def test_nothing_is_recorded_unless_a_code_is_confirmed(
+        self, assessed, qt_app, monkeypatch, code, answer
+    ):
+        window, page = assessed
+        rid, shown = self._exclude_without_a_code(page, qt_app, monkeypatch, code, answer)
+        assert shown
+        assert window.project.db.scalar(
+            "SELECT decision FROM fulltext_status WHERE record_id = ?", (rid,)) == "include"
+        assert page.exclude_button.isEnabled() and page.queue_list.isEnabled()
+
+    def test_the_code_on_file_is_selected_automatically(self, assessed, qt_app):
+        window, page = assessed
+        rid = page._queue[0]["record_id"]
+        window.project.db.execute(
+            "UPDATE fulltext_decision SET decision = 'unclear', "
+            "reason = 'Pages 20-29 are needed before deciding E1.' WHERE record_id = ?", (rid,))
+        page.refresh()
+        page.queue_list.setCurrentRow(
+            next(i for i, q in enumerate(page._queue) if q["record_id"] == rid))
+        assert page.code_combo.currentData() == "E1"
+        assert "selected automatically" in page.code_note.text()
+        page._resolve("exclude")  # one press, no question
+        assert window.project.db.scalar(
+            "SELECT exclusion_code FROM fulltext_status WHERE record_id = ?", (rid,)) == "E1"
 
     def test_the_included_tab_lists_the_studies(self, assessed):
         _, page = assessed

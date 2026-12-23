@@ -134,6 +134,7 @@ class MockProvider(Provider):
             "screener_b": self._screen_strict,
             "screener_a": self._screen_inclusive,
             "assessor": self._assess_fulltext,
+            "code": self._name_code,
             "extractor": self._extract,
             "direction": self._direction,
             "codebook": self._codebook,
@@ -180,6 +181,8 @@ class MockProvider(Provider):
             return "extractor"
         if "checking one sentence" in head:
             return "direction"
+        if "naming the exclusion code" in head:
+            return "code"
         if "assessing the full text" in head:
             return "assessor"
         if "you are adjudicating" in head:
@@ -298,6 +301,12 @@ class MockProvider(Provider):
             end = matches[index + 1].start() if index + 1 < len(matches) else len(user)
             pages.append((int(match.group(1)), user[match.end():end].strip()))
         return pages
+
+    def _name_code(self, user: str) -> dict[str, Any]:
+        for phrase, code, reason in self._FULLTEXT_RULES:
+            if phrase in user.casefold():
+                return {"exclusion_code": code, "reason": reason}
+        return {"exclusion_code": "", "reason": "The report fails none of the codes."}
 
     def _assess_fulltext(self, user: str) -> dict[str, Any]:
         """Decide a report, quoting words that really are on the page cited.

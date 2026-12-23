@@ -20,6 +20,8 @@ from typing import Any
 __all__ = [
     "PROMPT_VERSION",
     "assessor_system",
+    "code_system",
+    "code_user",
     "render_report",
     "eligibility_user",
 ]
@@ -75,6 +77,30 @@ def assessor_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -
             _RULES,
         ]
     )
+
+
+def code_system(protocol_text: str, exclusion_codes: list[dict[str, Any]]) -> str:
+    return "\n\n".join(
+        [
+            "You are naming the exclusion code for a report the reviewer has "
+            "decided to exclude from a systematic review at full text.",
+            "The decision to exclude is the reviewer's and is already made. "
+            "Your only task is to say which code it belongs under.",
+            _criteria_block(protocol_text, exclusion_codes),
+            "Work down the codes in order and name the FIRST one the report "
+            "fails, judging from the report and from the reviewer's note if "
+            "there is one. If the report fails none of them, leave the code "
+            "empty and say so; do not force one.\n\n"
+            "Answer with a single JSON object and nothing else:\n"
+            '{"exclusion_code": "<code, or empty if none fits>", '
+            '"reason": "<one sentence>"}',
+        ]
+    )
+
+
+def code_user(record: dict[str, Any], report_text: str, note: str = "") -> str:
+    text = eligibility_user(record, report_text)
+    return f"THE REVIEWER'S NOTE: {note}\n\n{text}" if note else text
 
 
 def render_report(

@@ -71,6 +71,7 @@ _TASK_WORDS = {
     "screen:second_look": "a second look at records left unclear at screening",
     "assistant:chat": "an in-application help assistant answering the reviewer's questions about using the software (it made no review decisions)",
     "fulltext:assess": "full-text eligibility assessment",
+    "fulltext:code": "naming the exclusion code for reports the reviewer excluded at full text",
     "extract:report": "data extraction from included reports",
     "extract:direction": "blind verification of recorded directions",
     "extract:second_coder": "independent second coding of a sample",
