@@ -748,6 +748,30 @@ class ModelSettingsDialog(QDialog):
             return
         self._stop_sign_in = False
         session = self._session()
+        remembered = session.account()
+        if remembered is not None and not session.signed_in() and not different_account:
+            # This computer is registered for one account. Signing in with
+            # another one on that registration fails at OpenAI ("only
+            # available to members of its workspace"), so ask which it is.
+            who = remembered.email or "the account you used before"
+            box = QMessageBox(self)
+            box.setWindowTitle("Which ChatGPT account?")
+            box.setIcon(QMessageBox.Question)
+            box.setText(f"This computer was last signed in as {who}.")
+            box.setInformativeText(
+                "Sign in with the same account, or with a different one? A "
+                "different account needs this application registered afresh, "
+                "which the second choice does.")
+            same = box.addButton(f"Sign in as {who}", QMessageBox.AcceptRole)
+            other = box.addButton("A different account", QMessageBox.ActionRole)
+            box.addButton(QMessageBox.Cancel)
+            box.setDefaultButton(same)
+            box.exec()
+            if box.clickedButton() is other:
+                different_account = True
+                self.plan_model_combo.clear()
+            elif box.clickedButton() is not same:
+                return
         self.plan_status.setText(
             "Finish signing in in your browser. This window waits for up to five minutes."
         )

@@ -262,6 +262,8 @@ class ChatGPTSession:
         """One line for the settings window."""
         account = self.account()
         if not account or not keys.get_secret(_REFRESH):
+            if account and account.email:
+                return f"Not signed in. Last signed in as {account.email}."
             return "Not signed in."
         who = account.email or "your ChatGPT account"
         if not account.plan_enabled:
@@ -636,7 +638,11 @@ class ChatGPTSession:
         confirmed the revocation (False also when nobody was signed in).
         """
         confirmed = self.sign_out() if self.account() is not None else False
-        for name in (_ACCOUNT, _ID):
+        # The host id goes too: OpenAI ties a registration to it, and a
+        # registration belongs to the first account's workspace, so reusing
+        # it made OpenAI refuse the other account ("This app is only
+        # available to members of its workspace").
+        for name in (_ACCOUNT, _ID, _HOST):
             keys.delete_secret(name)
         return confirmed
 

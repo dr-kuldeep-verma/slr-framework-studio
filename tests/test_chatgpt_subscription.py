@@ -654,9 +654,18 @@ class TestAnotherAccount:
         assert q["agent_name_hint"] == "SLR Framework Studio"
         assert session.account() is None and not session.signed_in()
 
-    def test_forgetting_keeps_this_computers_host_id(self, openai, ring, clock):
+    def test_forgetting_also_renews_this_computers_host_id(self, openai, ring, clock):
+        # OpenAI tied the old registration to the host id and refused the
+        # second account: "This app is only available to members of its workspace".
         session = signed_in_session(openai, ring, clock)
         host = session.host_id()
         session.forget_account()
         assert session.account() is None
+        assert session.host_id() != host
+
+    def test_a_plain_sign_out_keeps_the_host_id_and_says_who_was_last(self, openai, ring, clock):
+        session = signed_in_session(openai, ring, clock)
+        host = session.host_id()
+        session.sign_out()
         assert session.host_id() == host
+        assert session.status() == "Not signed in. Last signed in as reviewer@example.org."
