@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -160,9 +161,32 @@ _PRIVACY = {
 def _choice_for(provider: str) -> str:
     if provider == "ollama":
         return CHOICE_LOCAL
-    if provider == "chatgpt_subscription":
+    spec = PROVIDERS.get(provider)
+    if spec is not None and spec.group == "plan":
         return CHOICE_PLAN
     return CHOICE_API
+
+
+#: Plans people ask about that other applications may not use. Said once,
+#: plainly, so nobody goes looking for a way round it.
+_PLANS_NOT_ALLOWED = (
+    "Claude (Pro or Max), Google AI Pro or Ultra (Gemini) and GitHub Copilot "
+    "plans are not offered: their terms forbid other applications from using "
+    "them, and accounts have been suspended for it. Use an API key for those "
+    "models instead (below, under Pay as you go)."
+)
+
+
+def _plan_specs() -> list:
+    order = ["chatgpt_subscription", "ollama_cloud", "huggingface"]
+    plans = [spec for spec in PROVIDERS.values() if spec.group == "plan"]
+    return sorted(plans, key=lambda spec: order.index(spec.key) if spec.key in order else 99)
+
+
+def _api_specs() -> list:
+    specs = [spec for spec in PROVIDERS.values() if spec.group == "api" and spec.auth == "key"]
+    # The catch-all endpoint goes last; the named services keep their order.
+    return sorted(specs, key=lambda spec: spec.key == "openai_compatible")
 
 
 def _muted(text: str = "") -> QLabel:
@@ -208,15 +232,17 @@ class ModelSettingsDialog(QDialog):
         # -- the three choices ------------------------------------------
         self.choice_group = QButtonGroup(self)
         self.radio_local = QRadioButton("Free, on this computer (Ollama)")
-        self.radio_plan = QRadioButton("My ChatGPT subscription (Go, Plus or Pro)")
+        self.radio_plan = QRadioButton("A subscription plan I already pay for")
         self.radio_api = QRadioButton("Pay as you go, with an API key")
         blurbs = {
             self.radio_local: "No account and no cost. Slower, and smaller models "
             "make more mistakes, so check more of their decisions.",
-            self.radio_plan: "No API key and no per-call charge. Calls count "
-            "against your plan's usage limits.",
-            self.radio_api: "Claude, OpenAI or a compatible service, charged per "
-            "token by the provider. The most capable models.",
+            self.radio_plan: "ChatGPT (Go, Plus or Pro), Ollama Cloud, or "
+            "Hugging Face PRO. No per-call charge: calls count against the "
+            "plan's usage limits.",
+            self.radio_api: "Claude, GPT, Gemini, Mistral, DeepSeek, Grok, "
+            "OpenRouter and others, charged per token by the provider. The "
+            "most capable models.",
         }
         for radio, choice in (
             (self.radio_local, CHOICE_LOCAL),
@@ -362,6 +388,35 @@ class ModelSettingsDialog(QDialog):
     def _plan_panel(self) -> QWidget:
         panel = QWidget()
         form = QFormLayout(panel)
+        self.plan_combo = QComboBox()
+        for spec in _plan_specs():
+            self.plan_combo.addItem(spec.label, spec.key)
+        index = self.plan_combo.findData(self.settings.provider)
+        self.plan_combo.setCurrentIndex(max(index, 0))
+        self.plan_combo.currentIndexChanged.connect(self._plan_changed)
+        form.addRow("Plan", self.plan_combo)
+        self.plan_about = _muted()
+        form.addRow("", self.plan_about)
+
+        token_row = QHBoxLayout()
+        self.plan_key_edit = QLineEdit()
+        self.plan_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        token_row.addWidget(self.plan_key_edit, 1)
+        self.plan_get_key_button = QPushButton("Get one")
+        self.plan_get_key_button.clicked.connect(
+            lambda: self._open_key_page(str(self.plan_combo.currentData())))
+        token_row.addWidget(self.plan_get_key_button)
+        self.plan_forget_button = QPushButton("Forget")
+        self.plan_forget_button.clicked.connect(self._forget_plan_key)
+        token_row.addWidget(self.plan_forget_button)
+        self.plan_key_label = QLabel("Key")
+        form.addRow(self.plan_key_label, token_row)
+        self.plan_key_status = _muted()
+        form.addRow("", self.plan_key_status)
+        self._plan_token_rows = [self.plan_key_label, self.plan_key_edit,
+                                 self.plan_get_key_button, self.plan_forget_button,
+                                 self.plan_key_status]
+
         status_row = QHBoxLayout()
         self.plan_status = QLabel()
         self.plan_status.setWordWrap(True)
@@ -372,42 +427,53 @@ class ModelSettingsDialog(QDialog):
         self.sign_out_button = QPushButton("Sign out")
         self.sign_out_button.clicked.connect(self._sign_out)
         status_row.addWidget(self.sign_out_button)
-        form.addRow("Account", status_row)
+        self.plan_account_label = QLabel("Account")
+        form.addRow(self.plan_account_label, status_row)
+        self._plan_signin_rows = [self.plan_account_label, self.plan_status,
+                                  self.sign_in_button, self.sign_out_button]
 
         model_row = QHBoxLayout()
         self.plan_model_combo = QComboBox()
         self.plan_model_combo.setEditable(True)
-        if self.settings.provider == "chatgpt_subscription" and self.settings.model:
+        if _choice_for(self.settings.provider) == CHOICE_PLAN and self.settings.model:
             self.plan_model_combo.addItem(self.settings.model, self.settings.model)
         model_row.addWidget(self.plan_model_combo, 1)
         self.plan_models_button = QPushButton("Refresh list")
         self.plan_models_button.clicked.connect(self._load_plan_models)
         model_row.addWidget(self.plan_models_button)
         form.addRow("Model", model_row)
-        form.addRow("", _muted(
-            "Your browser opens at OpenAI to sign in; this application never "
-            "sees your password. Tokens are kept in Windows Credential "
-            "Manager. Before each run the cost screen shows your plan's limits "
-            "instead of a price."
-        ))
+        self.plan_help = _muted()
+        form.addRow("", self.plan_help)
+        form.addRow("", _muted(_PLANS_NOT_ALLOWED))
         return panel
 
     def _api_panel(self) -> QWidget:
         panel = QWidget()
         form = QFormLayout(panel)
         self.provider_combo = QComboBox()
-        for spec in PROVIDERS.values():
-            if spec.auth == "key":
-                self.provider_combo.addItem(spec.label, spec.key)
+        for spec in _api_specs():
+            self.provider_combo.addItem(spec.label, spec.key)
         index = self.provider_combo.findData(self.settings.provider)
         self.provider_combo.setCurrentIndex(max(index, 0))
         self.provider_combo.currentIndexChanged.connect(self._api_service_changed)
         form.addRow("Service", self.provider_combo)
+        self.api_about = _muted()
+        form.addRow("", self.api_about)
 
         key_row = QHBoxLayout()
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         key_row.addWidget(self.key_edit, 1)
+        self.get_key_button = QPushButton("Get a key")
+        self.get_key_button.clicked.connect(
+            lambda: self._open_key_page(str(self.provider_combo.currentData())))
+        key_row.addWidget(self.get_key_button)
+        self.browser_key_button = QPushButton("Sign in instead")
+        self.browser_key_button.setToolTip(
+            "Sign in to OpenRouter in your browser; it gives this application a "
+            "key of its own, which you can revoke on OpenRouter at any time.")
+        self.browser_key_button.clicked.connect(self._sign_in_for_key)
+        key_row.addWidget(self.browser_key_button)
         self.forget_button = QPushButton("Forget key")
         self.forget_button.clicked.connect(self._forget_key)
         key_row.addWidget(self.forget_button)
@@ -416,8 +482,14 @@ class ModelSettingsDialog(QDialog):
         form.addRow("", self.key_status)
 
         api_now = _choice_for(self.settings.provider) == CHOICE_API
+        model_row = QHBoxLayout()
         self.model_edit = QLineEdit(self.settings.model if api_now else "")
-        form.addRow("Model", self.model_edit)
+        model_row.addWidget(self.model_edit, 1)
+        self.list_models_button = QPushButton("Choose from list…")
+        self.list_models_button.setToolTip("Ask the service which models your key can use.")
+        self.list_models_button.clicked.connect(self._choose_api_model)
+        model_row.addWidget(self.list_models_button)
+        form.addRow("Model", model_row)
         self.base_url_edit = QLineEdit(self.settings.base_url if api_now else "")
         self.base_url_edit.setToolTip(
             "Only needed for an Azure deployment or a university gateway."
@@ -463,6 +535,12 @@ class ModelSettingsDialog(QDialog):
                 "The demonstration screener is on: keyword rules on this "
                 "computer answer instead of a model, and nothing is sent anywhere."
             )
+        elif self.choice() == CHOICE_PLAN and self._provider_key() != "chatgpt_subscription":
+            label = PROVIDERS[self._provider_key()].label.split(" (")[0]
+            text = f"Privacy: records are sent to {label} under your account."
+        elif self.choice() == CHOICE_API:
+            label = PROVIDERS[self._provider_key()].label.split(" (")[0]
+            text = f"Privacy: records are sent to {label}."
         else:
             text = _PRIVACY[self.choice()]
         self.note.setText(text)
@@ -479,8 +557,16 @@ class ModelSettingsDialog(QDialog):
         if choice == CHOICE_LOCAL:
             return "ollama"
         if choice == CHOICE_PLAN:
-            return "chatgpt_subscription"
+            return str(self.plan_combo.currentData())
         return str(self.provider_combo.currentData())
+
+    def _open_key_page(self, key: str) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        spec = PROVIDERS.get(key)
+        if spec is not None and spec.key_url:
+            QDesktopServices.openUrl(QUrl(spec.key_url))
 
     # local
 
@@ -580,7 +666,46 @@ class ModelSettingsDialog(QDialog):
 
         return ChatGPTSession()
 
+    def _plan_changed(self, *args) -> None:
+        self.plan_model_combo.clear()
+        self._refresh_plan()
+        self._update_note()
+
+    def _forget_plan_key(self) -> None:
+        keys.delete_key(self._provider_key())
+        self.plan_key_edit.clear()
+        self._refresh_plan()
+
     def _refresh_plan(self) -> None:
+        spec = PROVIDERS[self._provider_key()]
+        signin = spec.auth == "signin"
+        for widget in self._plan_signin_rows:
+            widget.setVisible(signin)
+        for widget in self._plan_token_rows:
+            widget.setVisible(not signin)
+        self.plan_about.setText(spec.description)
+        if not signin:
+            stored = keys.has_key(spec.key)
+            self.plan_key_label.setText("Token" if spec.key == "huggingface" else "Key")
+            self.plan_key_edit.setPlaceholderText(
+                "Leave blank to keep the stored key" if stored else "Paste it here")
+            self.plan_key_status.setText(
+                "Stored in Windows Credential Manager." if stored else
+                ("Create a fine-grained token with 'Make calls to Inference "
+                 "Providers' ticked, then paste it here." if spec.key == "huggingface"
+                 else "Create a key on ollama.com under Settings → Keys, then paste it here."))
+            self.plan_forget_button.setEnabled(stored)
+            self.plan_models_button.setEnabled(True)
+            self.plan_help.setText(
+                "Press Refresh list to see the models your plan offers. Before "
+                "each run the cost screen shows your plan's limits instead of a price.")
+            self._fit()
+            return
+        self.plan_help.setText(
+            "Your browser opens at OpenAI to sign in; this application never "
+            "sees your password. Tokens are kept in Windows Credential "
+            "Manager. Before each run the cost screen shows your plan's limits "
+            "instead of a price.")
         session = self._session()
         signed_in = session.signed_in()
         self.plan_status.setText(session.status())
@@ -593,6 +718,7 @@ class ModelSettingsDialog(QDialog):
             self._task is not None and self._task.isRunning()
         ):
             self._load_plan_models()
+        self._fit()
 
     def _sign_in(self) -> None:
         if self._task is not None and self._task.isRunning():
@@ -632,8 +758,31 @@ class ModelSettingsDialog(QDialog):
             )
 
     def _load_plan_models(self) -> None:
-        self._run(self._session().list_models, done=self._fill_plan_models,
+        key = self._provider_key()
+        if key == "chatgpt_subscription":
+            work = self._session().list_models
+        else:
+            self._save_plan_key()
+            from ..ai.providers import list_models
+
+            def work():
+                return [{"slug": name, "display_name": name} for name in list_models(key)]
+        self._run(work, done=self._fill_plan_models,
                   failed=lambda m: QMessageBox.warning(self, "Could not list models", m))
+
+    def _save_plan_key(self) -> None:
+        if self.choice() != CHOICE_PLAN or self._provider_key() == "chatgpt_subscription":
+            return
+        text = self.plan_key_edit.text().strip()
+        if not text:
+            return
+        try:
+            keys.set_key(self._provider_key(), text)
+        except Exception as exc:
+            QMessageBox.warning(self, "Could not store the key", str(exc))
+            return
+        self.plan_key_edit.clear()
+        self._refresh_plan()
 
     def _fill_plan_models(self, models) -> None:
         current = self.plan_model_combo.currentText().strip()
@@ -657,8 +806,12 @@ class ModelSettingsDialog(QDialog):
 
     def _api_service_changed(self, *args) -> None:
         spec = PROVIDERS[str(self.provider_combo.currentData())]
-        self.model_edit.setPlaceholderText(spec.default_model)
+        self.model_edit.setPlaceholderText(
+            spec.default_model or "Press 'Choose from list…', or type a model name")
         self.base_url_edit.setPlaceholderText(spec.base_url)
+        self.api_about.setText(spec.description)
+        self.get_key_button.setVisible(bool(spec.key_url))
+        self.browser_key_button.setVisible(spec.browser_key)
         stored = keys.has_key(spec.key)
         self.key_edit.setPlaceholderText(
             "Leave blank to keep the stored key" if stored else "Paste your API key"
@@ -669,6 +822,62 @@ class ModelSettingsDialog(QDialog):
             else "No key is stored yet. The provider's website issues one."
         )
         self.forget_button.setEnabled(stored)
+
+    def _choose_api_model(self) -> None:
+        from ..ai.providers import list_models
+
+        self._save_key()
+        key = str(self.provider_combo.currentData())
+        base_url = self.base_url_edit.text().strip()
+        self.list_models_button.setEnabled(False)
+        self.list_models_button.setText("Asking…")
+
+        def done(names) -> None:
+            self.list_models_button.setEnabled(True)
+            self.list_models_button.setText("Choose from list…")
+            if not names:
+                QMessageBox.information(self, "No models listed",
+                                        "The service listed no models for this key.")
+                return
+            current = self.model_edit.text().strip()
+            index = names.index(current) if current in names else 0
+            name, ok = QInputDialog.getItem(
+                self, "Choose a model", f"Models {PROVIDERS[key].label} offers you:",
+                names, index, False)
+            if ok and name:
+                self.model_edit.setText(name)
+
+        def failed(message: str) -> None:
+            self.list_models_button.setEnabled(True)
+            self.list_models_button.setText("Choose from list…")
+            QMessageBox.warning(self, "Could not list models", message)
+
+        self._run(lambda: list_models(key, base_url=base_url), done=done, failed=failed)
+
+    def _sign_in_for_key(self) -> None:
+        if self._task is not None and self._task.isRunning():
+            self._stop_sign_in = True
+            return
+        from ..ai import openrouter
+
+        self._stop_sign_in = False
+        self.browser_key_button.setText("Cancel")
+        self.key_status.setText(
+            "Finish signing in in your browser. This window waits for up to five minutes.")
+
+        def done(message: str) -> None:
+            self.browser_key_button.setText("Sign in instead")
+            self._api_service_changed()
+            self.key_status.setText(message)
+
+        def failed(message: str) -> None:
+            self.browser_key_button.setText("Sign in instead")
+            self._api_service_changed()
+            if "cancelled" not in message:
+                QMessageBox.warning(self, "Sign-in did not finish", message)
+
+        self._run(lambda: openrouter.sign_in(should_stop=lambda: self._stop_sign_in),
+                  done=done, failed=failed)
 
     def _forget_key(self) -> None:
         keys.delete_key(str(self.provider_combo.currentData()))
@@ -723,6 +932,7 @@ class ModelSettingsDialog(QDialog):
             )
             return
         self._save_key()
+        self._save_plan_key()
         try:
             provider = provider_from_settings(settings)
         except Exception as exc:
@@ -751,7 +961,7 @@ class ModelSettingsDialog(QDialog):
             provider, model = "ollama", self._local_model()
             base_url = self.local_url_edit.text().strip()
         elif choice == CHOICE_PLAN:
-            provider, model, base_url = "chatgpt_subscription", self._plan_model(), ""
+            provider, model, base_url = self._provider_key(), self._plan_model(), ""
         else:
             provider = str(self.provider_combo.currentData())
             model = self.model_edit.text().strip()
@@ -767,7 +977,24 @@ class ModelSettingsDialog(QDialog):
         )
 
     def accept(self) -> None:
+        self._save_plan_key()
         if self.choice() == CHOICE_PLAN and not self.offline_check.isChecked():
+            plan = self._provider_key()
+            if plan != "chatgpt_subscription":
+                if not keys.has_key(plan):
+                    QMessageBox.information(
+                        self, "Add your key first",
+                        f"Paste the key for {PROVIDERS[plan].label}, or choose another option.")
+                    return
+                if not self._plan_model():
+                    QMessageBox.information(
+                        self, "Choose a model",
+                        "Choose which model reads the records. Press Refresh "
+                        "list to see the ones your plan offers.")
+                    return
+                self._save_key()
+                super().accept()
+                return
             if not self._session().signed_in():
                 QMessageBox.information(
                     self, "Sign in first",
@@ -912,7 +1139,8 @@ class CostDialog(QDialog):
                 label.setObjectName("planLimit")
                 layout.addWidget(label)
             usage_button = QPushButton("See what is left of my plan")
-            usage_button.clicked.connect(_open_usage_page)
+            page = getattr(estimate, "usage_page", "")
+            usage_button.clicked.connect(lambda: _open_usage_page(page))
             layout.addWidget(usage_button, 0, Qt.AlignmentFlag.AlignLeft)
         else:
             caveat = QLabel(
@@ -935,13 +1163,13 @@ class CostDialog(QDialog):
         make_scrollable(self)
 
 
-def _open_usage_page() -> None:
+def _open_usage_page(page: str = "") -> None:
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QDesktopServices
 
     from ..ai.chatgpt import USAGE_PAGE
 
-    QDesktopServices.openUrl(QUrl(USAGE_PAGE))
+    QDesktopServices.openUrl(QUrl(page or USAGE_PAGE))
 
 
 def confirm_cost(estimate: Any, title: str, parent: QWidget | None = None) -> bool:

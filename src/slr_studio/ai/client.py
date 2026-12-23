@@ -74,6 +74,9 @@ class CostEstimate:
     #: applications no figure for what is left.
     plan_calls_5h: int = 0
     plan_calls_7d: int = 0
+    #: For plan billing: whose plan, and where its usage is shown.
+    plan_name: str = "ChatGPT"
+    usage_page: str = ""
 
     @property
     def total_tokens(self) -> int:
@@ -87,7 +90,7 @@ class CostEstimate:
         tokens = f"about {self.total_tokens:,} tokens"
         if self.billing == "plan":
             return (
-                f"{calls}, {tokens}, on {self.model} through your ChatGPT "
+                f"{calls}, {tokens}, on {self.model} through your {self.plan_name} "
                 "plan. No per-call charge: the calls count against your "
                 "plan's usage limits instead."
             )
@@ -114,6 +117,17 @@ class CostEstimate:
         """What the cost screen says in place of a price, for plan billing."""
         from .chatgpt import USAGE_PAGE
 
+        if self.plan_name != "ChatGPT":
+            return [
+                f"Billed to: your {self.plan_name} plan. There is no per-call "
+                "price on file, so no dollar estimate is shown.",
+                f"Limits: {self.plan_name} sets your plan's allowance; see what "
+                f"is left at {self.usage_page or 'your account page'}.",
+                f"This review's plan calls so far: {self.plan_calls_5h:,} in the "
+                f"last 5 hours, {self.plan_calls_7d:,} in the last 7 days.",
+                "If the limit is reached the run stops, keeps everything already "
+                "decided, and carries on from there when you start it again.",
+            ]
         return [
             "Billed to: your ChatGPT plan (Sign in with ChatGPT). There is no "
             "per-call price, so no dollar estimate is shown.",
@@ -350,6 +364,13 @@ class AIClient:
         )
         if billing == "plan":
             estimate.plan_calls_5h, estimate.plan_calls_7d = self._recent_plan_calls()
+            estimate.plan_name = getattr(self.provider, "plan_name", "") or "ChatGPT"
+            if estimate.plan_name == "ChatGPT":
+                from .chatgpt import USAGE_PAGE
+
+                estimate.usage_page = USAGE_PAGE
+            else:
+                estimate.usage_page = getattr(self.provider, "usage_page", "")
         return estimate
 
     def _recent_plan_calls(self) -> tuple[int, int]:

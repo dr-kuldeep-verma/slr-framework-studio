@@ -225,10 +225,11 @@ class TestCost:
 
 
 class TestProviderRegistry:
-    def test_the_four_backends_are_registered(self):
-        assert set(PROVIDERS) == {
-            "anthropic", "openai_compatible", "ollama", "chatgpt_subscription"
-        }
+    def test_the_backends_are_registered(self):
+        assert {
+            "anthropic", "openai_compatible", "ollama", "chatgpt_subscription",
+            "openai", "gemini", "openrouter", "ollama_cloud", "huggingface",
+        } <= set(PROVIDERS)
 
     def test_only_the_pay_per_use_backends_need_a_key(self):
         assert PROVIDERS["anthropic"].needs_key is True

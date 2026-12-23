@@ -261,7 +261,7 @@ class TestDialogs:
     def test_the_model_dialog_says_when_data_leaves(self, qt_app):
         dialog = ModelSettingsDialog(ModelSettings(provider="anthropic"))
         assert dialog.radio_api.isChecked()
-        assert "sent to this provider" in dialog.note.text()
+        assert "sent to Anthropic" in dialog.note.text()
 
     def test_the_api_key_field_is_masked(self, qt_app):
         from PySide6.QtWidgets import QLineEdit
@@ -302,7 +302,9 @@ class TestDialogs:
     def test_the_pay_as_you_go_list_has_only_key_services(self, qt_app):
         dialog = ModelSettingsDialog(ModelSettings(provider="anthropic"))
         services = {dialog.provider_combo.itemData(i) for i in range(dialog.provider_combo.count())}
-        assert services == {"anthropic", "openai_compatible"}
+        assert {"anthropic", "openai_compatible", "gemini"} <= services
+        # Subscriptions and the local model are not pay-as-you-go services.
+        assert not services & {"ollama", "chatgpt_subscription", "ollama_cloud", "huggingface"}
 
     def test_the_cost_screen_shows_plan_limits_instead_of_a_price(self, qt_app):
         from slr_studio.ai.client import CostEstimate

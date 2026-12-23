@@ -165,11 +165,13 @@ _PAGE = (
 )
 
 
-def _handler_for(callback: _Callback):
+def _handler_for(callback: _Callback, path: str | None = None):
+    expected = path or CALLBACK_PATH
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - the stdlib's name
             parsed = urlparse(self.path)
-            if parsed.path != CALLBACK_PATH:
+            if parsed.path != expected:
                 self.send_response(404)
                 self.end_headers()
                 return

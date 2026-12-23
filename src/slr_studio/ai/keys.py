@@ -32,6 +32,20 @@ ENV_VARS = {
     "openai": "OPENAI_API_KEY",
     "openai_compatible": "OPENAI_API_KEY",
     "ollama": "",  # a local model needs no key
+    "gemini": "GEMINI_API_KEY",
+    "mistral": "MISTRAL_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+    "xai": "XAI_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "together": "TOGETHER_API_KEY",
+    "fireworks": "FIREWORKS_API_KEY",
+    "cerebras": "CEREBRAS_API_KEY",
+    "cohere": "CO_API_KEY",
+    "qwen": "DASHSCOPE_API_KEY",
+    "moonshot": "MOONSHOT_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "ollama_cloud": "OLLAMA_API_KEY",
+    "huggingface": "HF_TOKEN",
 }
 
 

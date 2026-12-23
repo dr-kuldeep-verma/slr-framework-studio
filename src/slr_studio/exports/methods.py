@@ -88,8 +88,26 @@ _TASK_WORDS = {
 #: mean nothing to a reader.
 _PROVIDER_WORDS = {
     "chatgpt_subscription": "a ChatGPT subscription (Sign in with ChatGPT)",
+    "ollama_cloud": "an Ollama Cloud subscription",
+    "huggingface": "Hugging Face Inference Providers",
+    "openai_compatible": "an OpenAI-compatible endpoint",
 }
 _PLAN_PROVIDERS = {"chatgpt_subscription"}
+
+
+def _provider_words(key: str) -> str:
+    if key in _PROVIDER_WORDS:
+        return _PROVIDER_WORDS[key]
+    try:
+        from ..ai.providers import PROVIDERS
+
+        spec = PROVIDERS.get(key)
+    except Exception:  # pragma: no cover - the registry always imports
+        spec = None
+    if spec is None:
+        return key
+    # "Google Gemini" from "Google Gemini"; "Groq" from "Groq"; the API is named.
+    return f"the {spec.label.split(' (')[0]} API" if spec.group == "api" else spec.label
 
 
 def _task_phrase(task: str) -> str:
@@ -122,7 +140,7 @@ def ai_use_statement(project) -> str:
     described = "; ".join(
         f"{m['model']}"
         + (f" (version {m['model_version']})" if m["model_version"] else "")
-        + f" via {_PROVIDER_WORDS.get(m['provider'], m['provider'])}, {m['n_calls']} call(s)"
+        + f" via {_provider_words(m['provider'])}, {m['n_calls']} call(s)"
         for m in models
     )
     plan_calls = sum(m["n_calls"] for m in models if m["provider"] in _PLAN_PROVIDERS)
