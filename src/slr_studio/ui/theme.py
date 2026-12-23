@@ -43,6 +43,9 @@ COLOURS = {
     "warning": "#9a4b06",
     "warning_wash": "#fdf3e7",
     "danger": "#a4262c",
+    # A finished section.
+    "success": "#1d7a46",
+    "success_wash": "#e9f6ee",
 }
 
 #: Applied to the whole application. Qt's stylesheet dialect is CSS-like but
@@ -132,6 +135,20 @@ QStatusBar::item {{ border: none; }}
     border-bottom: 1px solid {border};
 }}
 #nextStepText {{ color: {text}; }}
+
+/* Under every page: is this section finished, and the way on. */
+#sectionBar {{
+    background: {surface};
+    border-top: 1px solid {border};
+}}
+#sectionBar[state="done"] {{
+    background: {success_wash};
+    border-top: 1px solid #bfe3cc;
+}}
+#sectionBar[state="back"] {{
+    background: {warning_wash};
+}}
+#sectionText {{ color: {text}; }}
 
 #pageScroll, #pageScroll > QWidget > QWidget, #pageContent {{
     background: {window};

@@ -143,3 +143,37 @@ def test_panel_buttons_run_the_apps_own_actions(qt_app, project, monkeypatch):
     finally:
         window.assistant.wait()
         window.close()
+
+
+def test_the_section_bar_says_when_to_move_on(qt_app, tmp_path):
+    from slr_studio.demo import build_demo_project
+    from slr_studio.ui.main_window import MainWindow
+
+    project = build_demo_project(tmp_path / "demo", screen=True)
+    window = MainWindow()
+    window._set_project(project)
+    try:
+        target = window._page_index(window._next.page)
+        assert target > 0
+        # A finished section: green, and the button goes on to the work.
+        window.nav.setCurrentRow(target - 1)
+        assert window.section_bar.property("state") == "done"
+        assert "is complete" in window.section_label.text()
+        assert window.section_next.text().startswith("Continue to")
+        window._section_next_clicked()
+        assert window.nav.currentRow() == target
+        # The section with work left in it.
+        assert window.section_bar.property("state") == "here"
+        # A later section sends the reviewer back.
+        window.nav.setCurrentRow(target + 1)
+        assert window.section_bar.property("state") == "back"
+        window._section_next_clicked()
+        assert window.nav.currentRow() == target
+        # Ticks beside the finished sections, plain labels unchanged.
+        assert not window.nav.item(0).icon().isNull()
+        assert window.nav.item(0).toolTip() == "Finished"
+        assert window.nav.item(target).toolTip() == "The next step is here"
+        assert window.nav.item(0).text() == "Project"
+    finally:
+        window.close()
+        project.close()

@@ -52,6 +52,46 @@ _FUTURE_STAGES = [
 ]
 
 
+_NAV_ICONS: dict = {}
+
+
+def _nav_icon(mark: str):
+    """A small tick, dot or blank for the section list (drawn, no image files)."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+    if mark in _NAV_ICONS:
+        return _NAV_ICONS[mark]
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if mark == "done":
+        painter.setBrush(QColor("#1d7a46"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(4, 4, 24, 24)
+        pen = QPen(QColor("#ffffff"), 3.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        path = QPainterPath(QPointF(10, 16.5))
+        path.lineTo(14.5, 21)
+        path.lineTo(22, 11.5)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+    elif mark == "next":
+        painter.setPen(QPen(QColor("#2f5fd0"), 2.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(6, 6, 20, 20)
+        painter.setBrush(QColor("#2f5fd0"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(11, 11, 10, 10)
+    painter.end()
+    icon = QIcon(pixmap)
+    _NAV_ICONS[mark] = icon
+    return icon
+
+
 class NewProjectDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -177,6 +217,26 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         right_layout.addWidget(self.stack, 1)
+
+        # Under every page: whether this section is finished, and a button
+        # on to the next one (or back to one that still needs the reviewer).
+        self.section_bar = QFrame()
+        self.section_bar.setObjectName("sectionBar")
+        section_layout = QHBoxLayout(self.section_bar)
+        section_layout.setContentsMargins(28, 8, 28, 8)
+        self.section_back = QPushButton()
+        self.section_back.clicked.connect(lambda: self._step_page(-1))
+        section_layout.addWidget(self.section_back)
+        self.section_label = QLabel()
+        self.section_label.setObjectName("sectionText")
+        self.section_label.setWordWrap(True)
+        self.section_label.setTextFormat(Qt.TextFormat.RichText)
+        section_layout.addWidget(self.section_label, 1)
+        self.section_next = QPushButton()
+        self.section_next.clicked.connect(self._section_next_clicked)
+        section_layout.addWidget(self.section_next)
+        self._section_target = None
+        right_layout.addWidget(self.section_bar)
         layout.addWidget(right, 1)
         self.setCentralWidget(central)
 
@@ -366,6 +426,7 @@ class MainWindow(QMainWindow):
             )
             self.next_go.setVisible(False)
             self.next_how.setVisible(False)
+            self._refresh_section_bar(None)
             return
         try:
             step = next_step(self.project)
@@ -384,6 +445,104 @@ class MainWindow(QMainWindow):
         current = self.pages[self.nav.currentRow()].title if self.nav.currentRow() >= 0 else ""
         self.next_go.setText(f"Go to {step.page}")
         self.next_go.setVisible(step.page != current)
+        self._refresh_section_bar(step)
+
+    def _page_index(self, title: str) -> int:
+        for index, page in enumerate(self.pages):
+            if page.title == title:
+                return index
+        return -1
+
+    def _refresh_section_bar(self, step) -> None:
+        """Say whether this section is done, and offer the way on.
+
+        The next step is always the first unfinished thing in the review's
+        order, so every section before its page is finished.
+        """
+        row = self.nav.currentRow()
+        self._refresh_nav_marks(step)
+        if step is None or row < 0 or self.project is None:
+            self.section_bar.setVisible(False)
+            return
+        self.section_bar.setVisible(True)
+        here = self.pages[row].title
+        target = self._page_index(step.page)
+        previous = self.pages[row - 1].title if row > 0 else ""
+        self.section_back.setText(f"← {previous}" if previous else "")
+        self.section_back.setVisible(bool(previous))
+
+        if step.done or (target > row):
+            state = "done"
+            following = self.pages[row + 1].title if row + 1 < len(self.pages) else ""
+            if step.done and not following:
+                text = "<b>✓ The review is complete.</b>"
+            else:
+                text = f"<b>✓ {here} is complete.</b>"
+                if not step.done and target > row + 1:
+                    text += (f" <span style='color:#5b6677'>The next thing to do is on "
+                             f"{step.page}.</span>")
+            goto = row + 1 if row + 1 < len(self.pages) else None
+            if not step.done and target > row:
+                # Skip sections with nothing to do yet straight to the work.
+                goto = target
+            label = f"Continue to {self.pages[goto].title} →" if goto is not None else ""
+            primary = True
+        elif target == row:
+            state = "here"
+            progress = f" ({step.progress})" if step.progress else ""
+            text = (f"<span style='color:#5b6677'>Still to do in {here}:</span> "
+                    f"{step.headline}{progress}")
+            goto = row + 1 if row + 1 < len(self.pages) else None
+            label = f"Skip ahead to {self.pages[goto].title}" if goto is not None else ""
+            primary = False
+        else:
+            state = "back"
+            text = (f"<b>{step.page} still needs you:</b> {step.headline}"
+                    + (f" ({step.progress})" if step.progress else ""))
+            goto = target
+            label = f"← Back to {step.page}"
+            primary = True
+        self.section_bar.setProperty("state", state)
+        self.section_bar.style().unpolish(self.section_bar)
+        self.section_bar.style().polish(self.section_bar)
+        self.section_label.setText(text)
+        self._section_target = goto
+        self.section_next.setText(label)
+        self.section_next.setVisible(bool(label))
+        self.section_next.setObjectName("primary" if primary else "")
+        self.section_next.style().unpolish(self.section_next)
+        self.section_next.style().polish(self.section_next)
+
+    def _section_next_clicked(self) -> None:
+        if self._section_target is None:
+            return
+        page = self.pages[self._section_target]
+        self.nav.setCurrentRow(self._section_target)
+        if (self._next is not None and page.title == self._next.page
+                and self._next.focus and hasattr(page, "focus_on")):
+            page.focus_on(self._next.focus)
+
+    def _step_page(self, delta: int) -> None:
+        row = self.nav.currentRow() + delta
+        if 0 <= row < len(self.pages):
+            self.nav.setCurrentRow(row)
+
+    def _refresh_nav_marks(self, step) -> None:
+        """A tick beside each finished section, a dot beside the current one."""
+        target = -1 if step is None else (
+            len(self.pages) if step.done else self._page_index(step.page))
+        for index in range(self.nav.count()):
+            item = self.nav.item(index)
+            if step is None:
+                mark = "blank"
+            elif index < target:
+                mark = "done"
+            elif index == target:
+                mark = "next"
+            else:
+                mark = "blank"
+            item.setIcon(_nav_icon(mark))
+            item.setToolTip({"done": "Finished", "next": "The next step is here"}.get(mark, ""))
 
     def _go_to_next_step(self) -> None:
         if self._next is None:
