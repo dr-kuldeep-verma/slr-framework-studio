@@ -516,3 +516,43 @@ class TestDuplicateFiles:
         names = [u["filename"] for u in service.unmatched()]
         if names.count("paper.pdf") == 2:
             assert len(paths) == 2
+
+
+class TestMarkTheRest:
+    def test_the_rest_are_marked_with_one_reason(self, service, screened, pdfs):
+        service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        sought = len(service.sought_records())
+        rest = service.still_to_find()
+        assert len(rest) == sought - 1
+        n = service.mark_rest_not_retrieved("Not available through the library")
+        assert n == len(rest)
+        assert service.still_to_find() == []
+        summary = service.summary()
+        assert summary["n_pending"] == 0
+        rows = screened.db.query(
+            "SELECT status, reason FROM report WHERE status = 'not_retrieved'")
+        assert len(rows) == n and {r["reason"] for r in rows} == {"Not available through the library"}
+        logged = screened.db.scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'report_status'")
+        assert logged == n
+
+    def test_a_reason_is_required(self, service, screened):
+        import pytest as _pytest
+
+        with _pytest.raises(Exception, match="Say why"):
+            service.mark_rest_not_retrieved("  ")
+        assert service.still_to_find()
+
+    def test_a_report_found_later_can_still_be_attached(self, service, screened, pdfs):
+        service.mark_rest_not_retrieved("Not available")
+        outcome = service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        assert outcome.matched
+        assert service.report(outcome.record_id)["status"] == "retrieved"
+
+    def test_the_next_step_moves_on_to_assessment(self, service, screened, pdfs):
+        from slr_studio.core.next_step import next_step
+
+        service.attach_pdf(pdfs / "menon_2021_kerala.pdf")
+        assert next_step(screened).headline == "Get the full texts"
+        service.mark_rest_not_retrieved("Not available")
+        assert next_step(screened).headline != "Get the full texts"

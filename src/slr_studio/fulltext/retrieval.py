@@ -614,6 +614,43 @@ class RetrievalService:
                 detail={"status": status, "reason": reason.strip()}, actor=actor,
             )
 
+    def still_to_find(self) -> list[dict[str, Any]]:
+        """Reports sought that are neither attached nor accounted for."""
+        return [r for r in self.sought_records()
+                if (r.get("status") or "pending") == "pending"]
+
+    def mark_rest_not_retrieved(self, reason: str, *, actor: str | None = None) -> int:
+        """Close retrieval: every report still to find is 'not retrieved', with why.
+
+        For the common end of a search: the reviewer has what can be had and
+        moves on. Each record gets the reason, and its own audit entry, just
+        as if it had been marked by hand; any of them can be attached later
+        if its full text turns up.
+        """
+        reason = reason.strip()
+        if not reason:
+            raise RetrievalError(
+                "Say why these reports could not be retrieved. PRISMA asks for "
+                "the reports not retrieved, and a count without reasons cannot "
+                "be defended."
+            )
+        actor = actor or self.audit.actor
+        rest = self.still_to_find()
+        with self.db.transaction():
+            for row in rest:
+                self._ensure_report(row["id"])
+                self.db.execute(
+                    "UPDATE report SET status = 'not_retrieved', reason = ? "
+                    "WHERE record_id = ?",
+                    (reason, row["id"]),
+                )
+                self.audit.log(
+                    "retrieve", "report_status", entity="record", entity_id=row["id"],
+                    detail={"status": "not_retrieved", "reason": reason, "bulk": True},
+                    actor=actor,
+                )
+        return len(rest)
+
     def pages(self, record_id: int) -> list[dict[str, Any]]:
         return [
             dict(r)

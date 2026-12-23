@@ -618,3 +618,45 @@ class TestInTheApplication:
         spec = PROVIDERS["chatgpt_subscription"]
         assert spec.auth == "signin" and not spec.needs_key
         assert spec.billing == "plan" and spec.sends_data_off_device
+
+
+class TestAnotherAccount:
+    """The sign-in page kept filling in the old account's email."""
+
+    @staticmethod
+    def _opened_url(session, **kwargs):
+        opened = []
+        session._open_browser = opened.append
+        with pytest.raises(SignInError, match="cancelled"):
+            session.sign_in(should_stop=lambda: bool(opened), **kwargs)
+        return {k: v[0] for k, v in parse_qs(urlparse(opened[0]).query).items()}
+
+    def test_renewing_a_current_sign_in_still_names_the_account(self, openai, ring, clock):
+        session = signed_in_session(openai, ring, clock)
+        q = self._opened_url(session)
+        assert q["login_hint"] == "reviewer@example.org"
+        assert "prompt" not in q
+
+    def test_after_signing_out_no_email_is_suggested(self, openai, ring, clock):
+        session = signed_in_session(openai, ring, clock)
+        session.sign_out()
+        q = self._opened_url(session)
+        assert "login_hint" not in q and "id_token_hint" not in q
+        assert q["prompt"] == "login"
+
+    def test_a_different_account_registers_afresh(self, openai, ring, clock):
+        session = signed_in_session(openai, ring, clock)
+        q = self._opened_url(session, different_account=True)
+        assert "login_hint" not in q and "id_token_hint" not in q
+        assert q["prompt"] == "login"
+        # The old registration is forgotten, so the new account registers.
+        assert q["client_id"] == "dynamic_agent_client"
+        assert q["agent_name_hint"] == "SLR Framework Studio"
+        assert session.account() is None and not session.signed_in()
+
+    def test_forgetting_keeps_this_computers_host_id(self, openai, ring, clock):
+        session = signed_in_session(openai, ring, clock)
+        host = session.host_id()
+        session.forget_account()
+        assert session.account() is None
+        assert session.host_id() == host

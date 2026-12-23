@@ -282,6 +282,7 @@ class ChatGPTSession:
         challenge: str,
         account: ChatGPTAccount | None,
         id_token: str | None = None,
+        different_account: bool = False,
     ) -> str:
         params = {
             "response_type": "code",
@@ -298,19 +299,28 @@ class ChatGPTSession:
         if account is None:
             # Registration only; omitted when signing in again.
             params["agent_name_hint"] = APP_NAME
-        else:
+        elif not different_account:
             if id_token:
                 params["id_token_hint"] = id_token
             if account.email:
                 params["login_hint"] = account.email
+        if different_account:
+            # Ask OpenAI to show the sign-in screen even if the browser is
+            # still signed in to another account, and suggest no email.
+            params["prompt"] = "login"
         return f"{AUTHORIZE_URL}?{urlencode(params)}"
 
-    def sign_in(self, *, timeout: float = 300.0, should_stop: Callable[[], bool] | None = None) -> ChatGPTAccount:
+    def sign_in(self, *, timeout: float = 300.0, should_stop: Callable[[], bool] | None = None,
+                different_account: bool = False) -> ChatGPTAccount:
         """Open the browser, wait for the callback, and keep the tokens.
 
         Blocks until the reviewer finishes in the browser, gives up, or
         ``timeout`` seconds pass. Run it off the interface thread.
         """
+        if different_account:
+            # Registrations are per account: forget this one entirely, so the
+            # other account registers the application afresh.
+            self.forget_account()
         account = self.account()
         callback = _Callback()
         handler = _handler_for(callback)
@@ -330,13 +340,18 @@ class ChatGPTSession:
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(24)
         nonce = secrets.token_urlsafe(24)
+        # Hint the remembered account only when renewing a sign-in that is
+        # still current. After signing out, or to switch, suggest nobody:
+        # the hint is what kept filling in the old email.
+        renewing = account is not None and self.signed_in() and not different_account
         url = self.authorization_url(
             redirect_uri=redirect_uri,
             state=state,
             nonce=nonce,
             challenge=challenge,
             account=account,
-            id_token=keys.get_secret(_ID) if account else None,
+            id_token=keys.get_secret(_ID) if renewing else None,
+            different_account=different_account or (account is not None and not renewing),
         )
         try:
             self._open_browser(url)
@@ -410,8 +425,8 @@ class ChatGPTSession:
             # documentation keeps registrations per account.
             raise SignInError(
                 "A different ChatGPT account signed in than the one this "
-                "computer is registered for. Sign out first, then sign in "
-                "with the other account."
+                "computer is registered for. To switch accounts, press "
+                "'Use a different account' in Model settings."
             )
         scope = tokens.get("scope") or params.get("scope", "")
         new_account = ChatGPTAccount(
@@ -612,6 +627,17 @@ class ChatGPTSession:
             account.scope = ""
             account.expires_at = 0.0
             self._save_account(account)
+        return confirmed
+
+    def forget_account(self) -> bool:
+        """Sign out and forget the account and its registration on this computer.
+
+        For switching to another ChatGPT account. Returns whether OpenAI
+        confirmed the revocation (False also when nobody was signed in).
+        """
+        confirmed = self.sign_out() if self.account() is not None else False
+        for name in (_ACCOUNT, _ID):
+            keys.delete_secret(name)
         return confirmed
 
     # -- models ------------------------------------------------------------

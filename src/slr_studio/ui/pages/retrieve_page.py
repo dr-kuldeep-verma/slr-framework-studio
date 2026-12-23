@@ -85,6 +85,14 @@ class RetrievePage(StagePage):
         )
         controls.addWidget(self.not_retrieved_button)
 
+        self.rest_button = QPushButton("Mark the rest as not retrieved…")
+        self.rest_button.setToolTip(
+            "When you have every full text you can get: records every report "
+            "still to find as not retrieved, with one reason, so you can move "
+            "on to the full-text assessment.")
+        self.rest_button.clicked.connect(self._mark_rest)
+        controls.addWidget(self.rest_button)
+
         self.abstract_button = QPushButton("Abstract only…")
         self.abstract_button.clicked.connect(lambda: self._set_status("abstract_only"))
         controls.addWidget(self.abstract_button)
@@ -202,7 +210,7 @@ class RetrievePage(StagePage):
 
     def _busy(self, busy: bool) -> None:
         for button in (self.lookup_button, self.not_retrieved_button,
-                       self.abstract_button):
+                       self.abstract_button, self.rest_button):
             button.setEnabled(not busy)
         self.drop.setEnabled(not busy)
         self.stop_button.setEnabled(busy)
@@ -395,6 +403,40 @@ class RetrievePage(StagePage):
         self.status_message.emit(
             f"Record {record['id']} marked as {_STATUS_LABELS[status]}."
         )
+        self.refresh()
+        self.data_changed.emit()
+
+    def _mark_rest(self) -> None:
+        if self.project is None:
+            return
+        service = self._service()
+        rest = service.still_to_find()
+        if not rest:
+            QMessageBox.information(
+                self, "Nothing left to find",
+                "Every report sought is already attached or accounted for.")
+            return
+        sample = "\n".join(
+            f"  #{r['id']}  {(r['title'] or '')[:70]}" for r in rest[:12])
+        more = f"\n  …and {len(rest) - 12} more" if len(rest) > 12 else ""
+        reasons = [
+            "Not available open access or through the institution's subscriptions",
+            "Not available open access, through the institution, or from the authors on request",
+            "No full text exists (conference abstract or record only)",
+        ]
+        reason, ok = QInputDialog.getItem(
+            self, "Mark the rest as not retrieved",
+            f"{len(rest)} report(s) are still to find:\n{sample}{more}\n\n"
+            "They will be reported in PRISMA as 'reports not retrieved', with "
+            "this reason. Choose one or type your own. If a full text turns up "
+            "later, attach it and it counts as retrieved.\n\nReason:",
+            reasons, 0, True,
+        )
+        if not ok or not reason.strip():
+            return
+        n = service.mark_rest_not_retrieved(reason)
+        self.status_message.emit(
+            f"{n} report(s) marked as not retrieved. Next: the full-text assessment.")
         self.refresh()
         self.data_changed.emit()
 

@@ -250,7 +250,9 @@ def next_step(project) -> NextStep:
                 "and title.",
                 "Match any leftover files by hand on Files to match by hand.",
                 "For a report you cannot get, select it and press Mark as not "
-                "retrieved… with the reason.",
+                "retrieved… with the reason. When you have all you can get, "
+                "press Mark the rest as not retrieved… to account for the "
+                "remainder in one go.",
             ],
             progress=f"{accounted} of {sought} accounted for",
         )

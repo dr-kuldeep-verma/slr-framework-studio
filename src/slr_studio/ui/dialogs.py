@@ -427,10 +427,16 @@ class ModelSettingsDialog(QDialog):
         self.sign_out_button = QPushButton("Sign out")
         self.sign_out_button.clicked.connect(self._sign_out)
         status_row.addWidget(self.sign_out_button)
+        self.switch_button = QPushButton("Use a different account")
+        self.switch_button.setToolTip(
+            "Sign out of this ChatGPT account and sign in with another one.")
+        self.switch_button.clicked.connect(self._switch_account)
+        status_row.addWidget(self.switch_button)
         self.plan_account_label = QLabel("Account")
         form.addRow(self.plan_account_label, status_row)
         self._plan_signin_rows = [self.plan_account_label, self.plan_status,
-                                  self.sign_in_button, self.sign_out_button]
+                                  self.sign_in_button, self.sign_out_button,
+                                  self.switch_button]
 
         model_row = QHBoxLayout()
         self.plan_model_combo = QComboBox()
@@ -711,6 +717,7 @@ class ModelSettingsDialog(QDialog):
         self.plan_status.setText(session.status())
         self.sign_in_button.setText("Sign in again" if signed_in else "Sign in with ChatGPT")
         self.sign_out_button.setVisible(signed_in)
+        self.switch_button.setVisible(signed_in or session.account() is not None)
         self.plan_models_button.setEnabled(signed_in)
         # A review that has never had a model chosen: fetch the list now, so
         # Save does not store the subscription with no model.
@@ -720,7 +727,22 @@ class ModelSettingsDialog(QDialog):
             self._load_plan_models()
         self._fit()
 
-    def _sign_in(self) -> None:
+    def _switch_account(self) -> None:
+        answer = QMessageBox.question(
+            self, "Use a different ChatGPT account",
+            "This signs the current account out of SLR Framework Studio and "
+            "opens OpenAI's sign-in page, where you can sign in with the other "
+            "account.\n\nIf the page still signs you straight in as the old "
+            "account, your browser is signed in to it: sign out at "
+            "chatgpt.com first, or copy the page's address into a private "
+            "window.\n\nContinue?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.plan_model_combo.clear()
+        self._sign_in(different_account=True)
+
+    def _sign_in(self, *args, different_account: bool = False) -> None:
         if self._task is not None and self._task.isRunning():
             self._stop_sign_in = True  # the button reads "Cancel" meanwhile
             return
@@ -732,7 +754,8 @@ class ModelSettingsDialog(QDialog):
         self.sign_in_button.setText("Cancel")
 
         def work():
-            session.sign_in(should_stop=lambda: self._stop_sign_in)
+            session.sign_in(should_stop=lambda: self._stop_sign_in,
+                            different_account=different_account)
             return session.list_models()
 
         self._run(work, done=self._signed_in, failed=self._sign_in_failed)
