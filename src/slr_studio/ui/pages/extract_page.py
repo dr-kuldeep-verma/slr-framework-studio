@@ -28,6 +28,9 @@ from ...ai.client import AIClient
 from ...ai.settings import load_settings, provider_from_settings
 from ...exports import write_extraction_matrix
 from ...extraction import (
+    apply_corrections,
+    plan_corrections,
+    read_correction_file,
     ExtractionEngine,
     ExtractionSettings,
     SecondCoder,
@@ -85,6 +88,13 @@ class ExtractPage(StagePage):
         )
         self.import_button.clicked.connect(self._import)
         controls.addWidget(self.import_button)
+        self.corrections_button = QPushButton("Import corrections…")
+        self.corrections_button.setToolTip(
+            "Loads corrections to findings that were checked outside the app "
+            "(a .json file). Who made them, a person or an AI, is recorded."
+        )
+        self.corrections_button.clicked.connect(self._import_corrections)
+        controls.addWidget(self.corrections_button)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
@@ -259,8 +269,8 @@ class ExtractPage(StagePage):
         )
 
     def _busy(self, busy: bool) -> None:
-        for button in (self.run_button, self.import_button, self.sample_button, self.compare_button,
-                       self.export_button):
+        for button in (self.run_button, self.import_button, self.corrections_button,
+                       self.sample_button, self.compare_button, self.export_button):
             button.setEnabled(not busy)
         self.stop_button.setEnabled(busy)
         self.progress.setVisible(busy)
@@ -352,6 +362,36 @@ class ExtractPage(StagePage):
         task.finished.connect(lambda: self._busy(False))
         self._task = task
         task.start()
+
+    def _import_corrections(self) -> None:
+        if self.project is None or (self._task is not None and self._task.isRunning()):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import corrections", "", "Correction files (*.json)")
+        if not path:
+            return
+        try:
+            engine = self._engine()
+            plan = plan_corrections(engine, read_correction_file(path))
+            if not plan.matched:
+                QMessageBox.information(self, "Nothing to change", plan.describe())
+                return
+            answer = QMessageBox.question(
+                self, "Apply these corrections?", plan.describe() + "\n\nNo AI is called.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            changed = apply_corrections(engine, plan, source=Path(path).name)
+        except Exception as exc:
+            QMessageBox.warning(self, "Cannot import these corrections", str(exc))
+            return
+        self.status_message.emit(f"{changed} finding(s) corrected.")
+        QMessageBox.information(
+            self, "Corrections imported",
+            f"{changed} finding(s) were corrected.\n\nIf you have already harmonised or "
+            "graded, do it again on the Synthesise page: harmonise the directions, build "
+            "the datasets, then count and grade.")
+        self.refresh()
+        self.data_changed.emit()
 
     def _imported(self, outcome) -> None:
         self.status_message.emit(
@@ -593,6 +633,7 @@ class ExtractPage(StagePage):
             )
         self.run_button.setEnabled(locked)
         self.import_button.setEnabled(locked)
+        self.corrections_button.setEnabled(locked)
 
         self.status_label.setText(
             f"{summary.get('n_included', 0)} included report(s) · "

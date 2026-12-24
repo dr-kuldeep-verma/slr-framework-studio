@@ -853,6 +853,41 @@ class TestGrading:
 # -- 7a. sensitivity --------------------------------------------------------
 
 
+class TestWhatVotes:
+    @pytest.mark.parametrize("kind", ["moderation", "mediation"])
+    def test_only_direct_tests_vote(self, graded, kind):
+        """'Age does not change the effect' is not evidence of no effect."""
+        corpus, engine, _ = graded
+        before = [tuple(r) for r in corpus.db.query(
+            "SELECT link_key, direction, n_datasets, n_agree, n_oppose, n_null "
+            "FROM graded_link ORDER BY id")]
+        row = dict(corpus.db.query_one(
+            "SELECT * FROM relationship WHERE coder_role = 'ai' "
+            "AND direction = 'positive' ORDER BY id LIMIT 1"))
+        row.pop("id")
+        corpus.db.insert("relationship", row | {
+            "relationship_type": kind, "direction": "negative", "position": 99})
+        engine.harmonise(actor="human:test")
+        engine.build_datasets(actor="human:test")
+        engine.grade(actor="human:test")
+        assert before == [tuple(r) for r in corpus.db.query(
+            "SELECT link_key, direction, n_datasets, n_agree, n_oppose, n_null "
+            "FROM graded_link ORDER BY id")]
+
+
+class TestRebuildingTheDatasets:
+    def test_it_works_after_grading_and_asks_for_a_new_count(self, graded):
+        graded = next(x for x in graded if hasattr(x, "build_datasets"))
+        ids = [r["id"] for r in graded.db.query("SELECT id FROM graded_link ORDER BY id")]
+        outcome = graded.build_datasets()
+        assert any("grade" in m for m in outcome.messages)
+        assert not graded.db.scalar("SELECT COUNT(*) FROM link_vote")
+        graded.grade()
+        assert graded.db.scalar("SELECT COUNT(*) FROM link_vote")
+        assert ids == [r["id"] for r in graded.db.query(
+            "SELECT id FROM graded_link ORDER BY id")]
+
+
 class TestSensitivity:
     def test_all_five_analyses_run(self, graded):
         corpus, engine, _ = graded

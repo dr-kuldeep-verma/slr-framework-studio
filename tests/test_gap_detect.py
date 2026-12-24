@@ -526,3 +526,20 @@ class TestAPlantedCorpus:
             ),
         )
         assert [g for g in detect_all(full) if g.gap_type == "evidence"] == []
+
+
+class TestAbsencesTheFormCannotShow:
+    """A gap is only a gap when the extraction form could have shown otherwise."""
+
+    def test_every_wanted_design_is_one_the_form_can_record(self):
+        from slr_studio.extraction.schemas import DESIGN_FAMILIES
+        from slr_studio.gaps.detect import WANTED_DESIGNS, _design_matches
+
+        for wanted in WANTED_DESIGNS:
+            assert any(_design_matches(f, wanted) for f in DESIGN_FAMILIES), wanted
+
+    def test_an_unrecorded_comparison_is_not_reported_as_missing(self):
+        found = find_methodological_gaps(
+            Corpus(reports=(Report(record_id=1, design_family="cross_sectional"),))
+        )
+        assert not [g for g in found if g.counts.get("kind") == "intention_behaviour"]

@@ -58,15 +58,16 @@ FRAMEWORK_STAGES = BUILT_IN
 
 #: Designs a reviewer will want to know are missing for a construct. Named
 #: rather than derived, because "no experiments on this construct" is a
-#: finding and "no cross-sectional surveys" usually is not.
-WANTED_DESIGNS = ("experiment", "longitudinal", "observed behaviour")
+#: finding and "no cross-sectional surveys" usually is not. Each must be one
+#: the extraction form can record: a design with no family of its own would be
+#: reported missing from every review, including one that has it.
+WANTED_DESIGNS = ("experiment", "longitudinal")
 
 #: How a design family answers for one of those. A report's design_family is
 #: the comparable form the synthesis grouped by.
 _DESIGN_SYNONYMS = {
     "experiment": ("experiment", "rct", "quasi_experiment", "quasi-experiment"),
     "longitudinal": ("longitudinal", "panel", "cohort", "repeated_measures"),
-    "observed behaviour": ("observation", "observed", "behavioural", "field_experiment"),
 }
 
 #: Below this many datasets a cell counts as thin rather than populated.
@@ -134,7 +135,8 @@ class Report:
     theories: tuple[str, ...] = ()
     framework_stages: tuple[str, ...] = ()
     stimulus_attributes: tuple[str, ...] = ()
-    compares_intention_with_behaviour: bool = False
+    #: None means nobody recorded it, which is not the same as "no".
+    compares_intention_with_behaviour: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -509,7 +511,10 @@ def find_methodological_gaps(corpus: Corpus) -> list[GapCandidate]:
         comparing = [
             r.record_id for r in corpus.reports if r.compares_intention_with_behaviour
         ]
-        if not comparing:
+        recorded = all(
+            r.compares_intention_with_behaviour is not None for r in corpus.reports
+        )
+        if recorded and not comparing:
             found.append(
                 _candidate(
                     "methodological",

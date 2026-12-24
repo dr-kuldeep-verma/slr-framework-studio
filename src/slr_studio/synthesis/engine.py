@@ -1552,6 +1552,9 @@ class SynthesisEngine:
             groups.setdefault(find(record_id), []).append(record_id)
 
         with self.db.transaction():
+            # The votes were counted on the datasets being replaced.
+            stale = self.db.execute("DELETE FROM link_vote").rowcount
+            self.db.execute("UPDATE harmonised_relationship SET dataset_id = NULL")
             self.db.execute("DELETE FROM dataset_member")
             self.db.execute("DELETE FROM dataset")
             for root, members in sorted(groups.items()):
@@ -1597,6 +1600,11 @@ class SynthesisEngine:
             f"{len(studies)} report(s) form {len(groups)} dataset(s); "
             f"{shared} dataset(s) are reported more than once and vote once."
         )
+        if stale:
+            outcome.messages.append(
+                "The links were graded on the earlier datasets. Count and grade "
+                "them again."
+            )
         return self._finish_run(outcome, baseline, actor)
 
     # =====================================================================
@@ -1604,7 +1612,12 @@ class SynthesisEngine:
     # =====================================================================
 
     def _vote_rows(self) -> list[dict[str, Any]]:
-        """Every countable harmonised relationship, with its study context."""
+        """Every direct test that counts, with its study context.
+
+        A moderation says whether something changes a link, not which way the
+        link runs, and an indirect effect is one part of a link that its
+        direct test already reports. Neither is a vote on the link.
+        """
         return [
             dict(r)
             for r in self.db.query(
@@ -1621,7 +1634,8 @@ class SynthesisEngine:
                 "JOIN construct o ON o.id = h.outcome_construct "
                 "LEFT JOIN report_extraction ex "
                 "  ON ex.record_id = h.record_id AND ex.coder_role = 'ai' "
-                "WHERE h.counts = 1 AND h.dataset_id IS NOT NULL"
+                "WHERE h.counts = 1 AND h.dataset_id IS NOT NULL "
+                "  AND rel.relationship_type NOT IN ('mediation', 'moderation')"
             )
         ]
 

@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import html
 import json
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
+    QFileDialog,
     QInputDialog,
     QLabel,
     QMessageBox,
@@ -31,7 +33,14 @@ from PySide6.QtWidgets import (
 
 from ...ai.client import AIClient
 from ...ai.settings import load_settings, provider_from_settings
-from ...framework import FrameworkEngine, FrameworkError, FrameworkSettings
+from ...framework import (
+    FrameworkEngine,
+    FrameworkError,
+    FrameworkSettings,
+    import_propositions,
+    plan_propositions,
+    read_proposition_file,
+)
 from ..dialogs import confirm_cost
 from ..widgets import SimpleTable, section_label
 from ..workers import Task
@@ -140,6 +149,12 @@ class FrameworkPage(StagePage):
         row = QHBoxLayout()
         self.draft_button = QPushButton("Draft propositions")
         self.draft_button.clicked.connect(self._draft)
+        self.import_button = QPushButton("Import propositions...")
+        self.import_button.setToolTip(
+            "Loads propositions written outside the app (a .json file). Each has "
+            "to name graded links, and each waits for your decision."
+        )
+        self.import_button.clicked.connect(self._import_propositions)
         self.accept_button = QPushButton("Accept")
         self.accept_button.clicked.connect(lambda: self._decide_proposition(True))
         self.reject_button = QPushButton("Reject...")
@@ -147,7 +162,8 @@ class FrameworkPage(StagePage):
         self.edit_button = QPushButton("Edit statement...")
         self.edit_button.clicked.connect(self._edit_proposition)
         for button in (
-            self.draft_button, self.accept_button, self.reject_button,
+            self.draft_button, self.import_button, self.accept_button,
+            self.reject_button,
             self.edit_button,
         ):
             row.addWidget(button)
@@ -375,6 +391,28 @@ class FrameworkPage(StagePage):
             self._engine().draft_propositions, title="Draft propositions",
             estimate_step="propositions",
         )
+
+    def _import_propositions(self) -> None:
+        if self.project is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import propositions", "", "Proposition files (*.json)")
+        if not path:
+            return
+        try:
+            engine = self._engine()
+            plan = plan_propositions(engine, read_proposition_file(path))
+            answer = QMessageBox.question(
+                self, "Import these propositions?", plan.describe())
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            count = import_propositions(engine, plan, source=Path(path).name)
+        except Exception as exc:
+            QMessageBox.warning(self, "Cannot import this file", str(exc))
+            return
+        self.status_message.emit(f"{count} proposition(s) imported.")
+        self.refresh()
+        self.data_changed.emit()
 
     def _selected_proposition(self) -> dict | None:
         row = self.proposition_table.currentRow()
