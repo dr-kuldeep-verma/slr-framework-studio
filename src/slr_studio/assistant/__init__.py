@@ -52,6 +52,7 @@ _PAGES = [
     ("Synthesise", "codebook, mapping, directions, datasets, graded evidence"),
     ("Framework", "themes, propositions and framework figures"),
     ("Gap Finder", "research gaps and agenda"),
+    ("Write", "draft the paper section by section from the graded evidence, edit it, save it as Word"),
     ("Export", "PRISMA diagram, tables, methods text, AI-use statement"),
 ]
 

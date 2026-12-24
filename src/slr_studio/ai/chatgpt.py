@@ -46,6 +46,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from . import keys
 from .base import (
     AuthenticationError,
+    ConnectionLostError,
     LLMResponse,
     PlanLimitReached,
     Provider,
@@ -902,7 +903,7 @@ class ChatGPTSubscriptionProvider(Provider):
         except httpx.TimeoutException as exc:
             raise ProviderError(f"ChatGPT did not answer within {timeout:.0f}s.") from exc
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Could not reach ChatGPT: {exc}") from exc
+            raise ConnectionLostError(f"Could not reach ChatGPT: {exc}") from exc
 
         done = final if final is not None else incomplete
         if done is None:

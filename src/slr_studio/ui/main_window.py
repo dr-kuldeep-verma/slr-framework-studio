@@ -42,6 +42,7 @@ from .pages import (
     RetrievePage,
     ScreenPage,
     SynthesisePage,
+    WritePage,
 )
 
 __all__ = ["MainWindow"]
@@ -163,7 +164,7 @@ class MainWindow(QMainWindow):
         self.nav = QListWidget()
         self.nav.setFixedWidth(208)
         self.nav.setObjectName("nav")
-        # Styled in theme.py. The eleven stages are the spine of the
+        # Styled in theme.py. The stages are the spine of the
         # application, so how they look is not a per-window decision.
         layout.addWidget(self.nav)
 
@@ -264,7 +265,7 @@ class MainWindow(QMainWindow):
         self.pages: list = [
             ProjectPage(), ImportPage(), DedupPage(), ScreenPage(),
             RetrievePage(), FullTextPage(), ExtractPage(), SynthesisePage(),
-            FrameworkPage(), GapFinderPage(), ExportPage(),
+            FrameworkPage(), GapFinderPage(), WritePage(), ExportPage(),
         ]
         for title, summary, stage in _FUTURE_STAGES:
             self.pages.append(PlaceholderPage(title, summary, stage))
@@ -759,7 +760,7 @@ class MainWindow(QMainWindow):
         """Build the bundled demonstration project and open it.
 
         Somebody opening this application for the first time has no corpus
-        and no API key, and an empty window with eleven stages that all say
+        and no API key, and an empty window with a dozen stages that all say
         they need a project tells them nothing. This builds a small review
         end to end against a mock model so the stages can be clicked
         through, and says plainly that none of it is a finding.

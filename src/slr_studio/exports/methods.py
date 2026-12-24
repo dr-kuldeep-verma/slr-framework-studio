@@ -75,6 +75,9 @@ _TASK_WORDS = {
     "fulltext:propose_codes": "proposing additional exclusion codes, which the reviewer chose from and edited",
     "fulltext:code": "naming the exclusion code for reports the reviewer excluded at full text",
     "extract:report": "data extraction from included reports",
+    "extract:imported": "data extraction from included reports, carried out outside the application and imported into it",
+    "synthesise:imported": "proposing the construct codebook and mapping author labels onto it, outside the application",
+    "write:section": "drafting sections of the manuscript from the review's own records",
     "extract:direction": "blind verification of recorded directions",
     "extract:second_coder": "independent second coding of a sample",
     "synthesise:codebook": "proposing the construct codebook",
@@ -91,6 +94,7 @@ _TASK_WORDS = {
 #: mean nothing to a reader.
 _PROVIDER_WORDS = {
     "chatgpt_subscription": "a ChatGPT subscription (Sign in with ChatGPT)",
+    "imported": "a file the reviewer imported",
     "ollama_cloud": "an Ollama Cloud subscription",
     "huggingface": "Hugging Face Inference Providers",
     "openai_compatible": "an OpenAI-compatible endpoint",
@@ -183,6 +187,35 @@ def ai_use_statement(project) -> str:
             phrases.append(phrase)
     tasks = ", ".join(phrases)
 
+    # What people checked is a claim about this review, so it is read from the
+    # log too. Decisions taken over in one press were not each confirmed.
+    n_bulk = int(project.db.scalar(
+        "SELECT COUNT(DISTINCT record_id) FROM review_queue "
+        "WHERE stage = 'fulltext' AND resolution = 'accepted in bulk'") or 0)
+    n_imported = int(project.db.scalar(
+        "SELECT COUNT(DISTINCT entity_id) FROM ai_call WHERE task = 'extract:imported'") or 0)
+    n_checked = int(project.db.scalar(
+        "SELECT COUNT(DISTINCT entity_id) FROM audit_log WHERE action = "
+        "'extraction_checked'") or 0)
+    if n_bulk or n_imported:
+        oversight = (
+            "Not every decision was checked individually by a person. "
+            + (f"{n_bulk} full-text inclusion(s) proposed by the model were "
+               "accepted together. " if n_bulk else "")
+            + (f"The extraction of {n_imported} report(s) was made outside the "
+               f"application; a reviewer marked {n_checked} report(s) as "
+               "checked. " if n_imported else "")
+            + "The audit log exported with this review records every decision "
+            "and who or what made it."
+        )
+    else:
+        oversight = (
+            "The model did not select studies, extract data or draw conclusions "
+            "on its own authority: each of its decisions was confirmed or "
+            "overridden by a person before it counted, and the audit log exported "
+            "with this review records every one."
+        )
+
     return (
         "Artificial intelligence was used in the conduct of this review. "
         f"The model(s) used were: {described}. "
@@ -194,10 +227,7 @@ def ai_use_statement(project) -> str:
         "hash of the prompt, a hash of the input, the output itself and a "
         "timestamp, and every one could be overridden by a reviewer; "
         f"{overrides} override(s) were recorded. "
-        "The model did not select studies, extract data or draw conclusions "
-        "on its own authority: each of its decisions was confirmed or "
-        "overridden by a person before it counted, and the audit log exported "
-        "with this review records every one."
+        + oversight
     )
 
 
@@ -322,9 +352,21 @@ def _paragraphs(project) -> list[tuple[str, str]]:
             f"{counts.n_screened} record(s) were screened on title and "
             "abstract by two independent screeners with differing stances, "
             "each blinded to the other's decision and to the source database. "
-            "Disagreements were adjudicated by a third assessment, and every "
-            "conflict, unclear record, quality-control rescue and random "
-            "audit was confirmed by a reviewer before it counted. "
+            "Disagreements were adjudicated by a third assessment"
+        )
+        n_handed = int(db.scalar(
+            "SELECT COALESCE(SUM(json_extract(detail, '$.n_records')), 0) FROM "
+            "audit_log WHERE action = 'unclear_delegated'") or 0)
+        n_human = int(db.scalar(
+            "SELECT COUNT(*) FROM screening_status WHERE source = 'human'") or 0)
+        text += (
+            f". At the reviewer's request the model then re-read {n_handed} "
+            "record(s) left unclear and settled those it could; these were "
+            f"not all checked individually. {n_human} record(s) carry the "
+            "reviewer's own final decision. "
+            if n_handed else
+            ", and every conflict, unclear record, quality-control rescue and "
+            "random audit was confirmed by a reviewer before it counted. "
         )
         if pilot:
             text += (
@@ -352,8 +394,10 @@ def _paragraphs(project) -> list[tuple[str, str]]:
             f"Full texts were sought for {counts.n_sought} report(s), of "
             f"which {counts.n_retrieved} were obtained and "
             f"{counts.n_not_retrieved} were not. Open-access locations were "
-            "looked up through Unpaywall; no paywalled source was accessed, "
-            "no institutional credentials were used and nothing was scraped."
+            "looked up through Unpaywall. The software accessed no paywalled "
+            "source, used no institutional credentials and scraped nothing; "
+            "other reports were supplied by the reviewer (state how they were "
+            "obtained)."
         ))
 
     if ran["fulltext"]:
@@ -384,6 +428,16 @@ def _paragraphs(project) -> list[tuple[str, str]]:
 
     if ran["extraction"]:
         n_relationships = db.scalar("SELECT COUNT(*) FROM relationship") or 0
+        n_quoted = db.scalar(
+            "SELECT COUNT(*) FROM relationship WHERE coder_role = 'ai' AND quote <> ''") or 0
+        n_rederived = db.scalar(
+            "SELECT COUNT(*) FROM relationship WHERE coder_role = 'ai' "
+            "AND verified_direction IS NOT NULL") or 0
+        brought = db.query_one(
+            "SELECT COUNT(*) AS n, MAX(r.model) AS model FROM report_extraction e "
+            "JOIN extraction_run r ON r.id = e.run_id WHERE r.provider = 'imported' "
+            "AND e.coder_role = 'ai'")
+        n_brought, brought_by = brought["n"], brought["model"]
         n_second = db.scalar(
             "SELECT COUNT(*) FROM report_extraction WHERE coder_role = "
             "'second_coder'"
@@ -392,10 +446,23 @@ def _paragraphs(project) -> list[tuple[str, str]]:
             "Data extraction",
             f"Data were extracted from each included report, yielding "
             f"{n_relationships} recorded relationship(s). Every relationship "
-            "carries a quotation and the page it was found on. The direction "
-            "of each relationship was re-derived from its quotation alone, by "
-            "an assessment that was not shown the recorded direction, and any "
-            "disagreement was referred to a reviewer. "
+            "carries a quotation and the page it was found on. "
+            + (
+                "The direction of each relationship was re-derived from its "
+                "quotation alone, by an assessment that was not shown the "
+                "recorded direction, and any disagreement was referred to a "
+                "reviewer. "
+                if n_rederived >= n_quoted else
+                f"The direction was re-derived from the quotation alone, by an "
+                f"assessment that was not shown the recorded direction, for "
+                f"{n_rederived} relationship(s). " if n_rederived else ""
+            )
+            + (
+                f"The extraction of {n_brought} report(s) was made with "
+                f"{brought_by} outside the application and imported; each "
+                "quotation was then looked for on the page it cites. "
+                if n_brought else ""
+            )
             + (
                 f"A second coder independently coded {n_second} report(s) and "
                 "agreement was computed."

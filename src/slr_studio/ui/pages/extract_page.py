@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -25,7 +27,14 @@ from PySide6.QtWidgets import (
 from ...ai.client import AIClient
 from ...ai.settings import load_settings, provider_from_settings
 from ...exports import write_extraction_matrix
-from ...extraction import ExtractionEngine, ExtractionSettings, SecondCoder
+from ...extraction import (
+    ExtractionEngine,
+    ExtractionSettings,
+    SecondCoder,
+    import_extraction,
+    plan_import,
+    read_extraction_file,
+)
 from ...extraction.engine import ExtractionError
 from ...extraction.schemas import DIRECTIONS
 from ..dialogs import confirm_cost
@@ -68,6 +77,14 @@ class ExtractPage(StagePage):
         self.run_button = QPushButton("Extract from included reports")
         self.run_button.clicked.connect(self._run)
         controls.addWidget(self.run_button)
+        self.import_button = QPushButton("Import an extraction…")
+        self.import_button.setToolTip(
+            "Loads an extraction made outside the app (a .json file). Every "
+            "quotation is checked against your PDFs, and the AI-use statement "
+            "names who made it."
+        )
+        self.import_button.clicked.connect(self._import)
+        controls.addWidget(self.import_button)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
@@ -236,11 +253,13 @@ class ExtractPage(StagePage):
             use_cache=settings.use_cache,
         )
         return ExtractionEngine(
-            self.project, client, ExtractionSettings(budget_usd=settings.budget_usd)
+            self.project, client, ExtractionSettings(
+                budget_usd=settings.budget_usd,
+                trim=settings.save_tokens, batch_directions=settings.save_tokens)
         )
 
     def _busy(self, busy: bool) -> None:
-        for button in (self.run_button, self.sample_button, self.compare_button,
+        for button in (self.run_button, self.import_button, self.sample_button, self.compare_button,
                        self.export_button):
             button.setEnabled(not busy)
         self.stop_button.setEnabled(busy)
@@ -298,6 +317,55 @@ class ExtractPage(StagePage):
         )
         for message in outcome.messages:
             QMessageBox.warning(self, "Extraction", message)
+        self.refresh()
+        self.data_changed.emit()
+
+    def _import(self) -> None:
+        if self.project is None or (self._task is not None and self._task.isRunning()):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import an extraction", "", "Extraction files (*.json)")
+        if not path:
+            return
+        try:
+            engine = self._engine()
+            plan = plan_import(engine, read_extraction_file(path))
+        except Exception as exc:
+            QMessageBox.warning(self, "Cannot import this file", str(exc))
+            return
+        if not plan.matched:
+            QMessageBox.information(self, "Nothing to import", plan.describe())
+            return
+        answer = QMessageBox.question(
+            self, "Import this extraction?",
+            plan.describe() + "\n\nEvery quotation is checked against your PDFs. "
+            "No AI is called.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._busy(True)
+        # Nothing to stop: an import is stored whole or not at all.
+        self.stop_button.setEnabled(False)
+        task = Task(import_extraction, engine, plan, source=Path(path).name,
+                    on_progress=self._progress)
+        task.succeeded.connect(self._imported)
+        task.failed.connect(self._failed)
+        task.finished.connect(lambda: self._busy(False))
+        self._task = task
+        task.start()
+
+    def _imported(self, outcome) -> None:
+        self.status_message.emit(
+            f"Imported {outcome.n_done} report(s) and {outcome.n_relationships} "
+            "relationship(s).")
+        found = outcome.n_quotes_on_cited_page
+        QMessageBox.information(
+            self, "Extraction imported",
+            f"{outcome.n_done} report(s) and {outcome.n_relationships} relationship(s) "
+            f"were imported.\n\n{found} of {outcome.n_quotes_checked} quotations are on "
+            f"the page they cite; {outcome.n_quotes_elsewhere} are on another page and "
+            f"{outcome.n_quotes_not_found} were not found. {outcome.n_queued} item(s) are "
+            "waiting for you."
+            + "".join(f"\n\n{m}" for m in outcome.messages))
         self.refresh()
         self.data_changed.emit()
 
@@ -524,6 +592,7 @@ class ExtractPage(StagePage):
                 "fixed protocol."
             )
         self.run_button.setEnabled(locked)
+        self.import_button.setEnabled(locked)
 
         self.status_label.setText(
             f"{summary.get('n_included', 0)} included report(s) · "

@@ -18,6 +18,8 @@ original wording is kept beside the edit so the audit trail shows both.
 from __future__ import annotations
 
 import json
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -41,6 +43,14 @@ __all__ = [
     "FrameworkSettings",
     "StepOutcome",
 ]
+
+
+def _theory_key(name: str) -> str:
+    """One key for the spellings of a theory: "SOR framework", "S-O-R model"."""
+    text = re.sub(r"\(.*?\)", " ", name.casefold()).replace("behaviour", "behavior")
+    text = re.sub(r"[^\w\s]", " ", text)
+    text = re.sub(r"\b(the|theory|model|framework|perspective|extended)\b", " ", text)
+    return " ".join(text.split()) or name.casefold()
 
 
 class FrameworkError(RuntimeError):
@@ -277,18 +287,13 @@ class FrameworkEngine:
 
     # -- themes ------------------------------------------------------------
 
-    def propose_themes(self, *, actor: str | None = None) -> StepOutcome:
-        """Group the graded constructs into themes, one figure each."""
-        actor = actor or self.audit.actor
+    def _linked_constructs(self) -> list[dict[str, Any]]:
+        """The constructs that appear in at least one graded link."""
         links = self._require_inventory()
-        protocol = self._protocol()
-        baseline = self._baseline()
-        outcome = StepOutcome(step="themes")
-
         used_ids = {link["predictor_construct"] for link in links} | {
             link["outcome_construct"] for link in links
         }
-        constructs = [
+        return [
             dict(row)
             for row in self.db.query(
                 "SELECT * FROM construct WHERE id IN "
@@ -296,14 +301,47 @@ class FrameworkEngine:
                 tuple(sorted(used_ids)),
             )
         ]
-        outcome.counts["n_constructs"] = len(constructs)
 
-        info = self.project.info()
+    def _theme_prompt(self, constructs: list[dict[str, Any]]) -> tuple[str, str]:
+        objectives = self.project.info().get("objectives", "")
+        return theme_system(self._protocol(), objectives), theme_user(constructs)
+
+    def _proposition_prompt(self) -> tuple[str, str]:
+        links = self._require_inventory()
+        themes = [t for t in self.themes() if t["status"] != "rejected"]
+        grades = [g for g in GRADE_ORDER if any(l["grade"] == g for l in links)]
+        return (
+            proposition_system(self._protocol(), self._theories(), themes, grades),
+            proposition_user(links),
+        )
+
+    def propose_themes(self, *, actor: str | None = None) -> StepOutcome:
+        """Group the graded constructs into themes, one figure each."""
+        actor = actor or self.audit.actor
+        placed = {
+            row["construct_id"]
+            for row in self.db.query(
+                "SELECT m.construct_id FROM theme_member m JOIN theme t "
+                "ON t.id = m.theme_id WHERE t.status = 'approved'"
+            )
+        }
+        constructs = [c for c in self._linked_constructs() if c["id"] not in placed]
+        baseline = self._baseline()
+        outcome = StepOutcome(step="themes")
+        outcome.counts["n_constructs"] = len(constructs)
+        if not constructs:
+            outcome.messages.append(
+                "Every construct is already in a theme you approved. Reject a "
+                "theme first if you want its constructs grouped again."
+            )
+            return outcome
+
+        system, user = self._theme_prompt(constructs)
         try:
             result = self.client.ask(
                 "framework:themes",
-                system=theme_system(protocol, info.get("objectives", "")),
-                user=theme_user(constructs),
+                system=system,
+                user=user,
                 schema=ThemeAnswer,
                 entity="theme",
                 max_tokens=self.settings.max_tokens,
@@ -319,6 +357,25 @@ class FrameworkEngine:
         claimed: set[int] = set()
         n_themes = 0
         with self.db.transaction():
+            # A new grouping takes the place of the one nobody approved.
+            undecided = "SELECT id FROM theme WHERE status <> 'approved'"
+            self.db.execute(
+                f"UPDATE proposition SET theme_id = NULL WHERE theme_id IN ({undecided})"
+            )
+            self.db.execute(
+                f"UPDATE figure SET theme_id = NULL WHERE theme_id IN ({undecided})"
+            )
+            self.db.execute(f"DELETE FROM theme_member WHERE theme_id IN ({undecided})")
+            self.db.execute("DELETE FROM theme WHERE status <> 'approved'")
+            taken = {row["name"] for row in self.db.query("SELECT name FROM theme")}
+
+            def free_name(name: str) -> str:
+                number, free = 2, name
+                while free in taken:
+                    free, number = f"{name} ({number})", number + 1
+                taken.add(free)
+                return free
+
             for position, theme in enumerate(proposed, start=1):
                 members = [
                     by_name[normalise_title(name)]
@@ -331,7 +388,7 @@ class FrameworkEngine:
                 theme_id = self.db.insert(
                     "theme",
                     {
-                        "name": theme.name,
+                        "name": free_name(theme.name),
                         "description": theme.description,
                         "position": position,
                         "ai_call_id": call_id,
@@ -355,7 +412,7 @@ class FrameworkEngine:
                 theme_id = self.db.insert(
                     "theme",
                     {
-                        "name": "Other constructs",
+                        "name": free_name("Other constructs"),
                         "description": (
                             "Constructs the proposal did not place in a theme. "
                             "They are kept together so that no graded link is "
@@ -464,20 +521,18 @@ class FrameworkEngine:
         """
         actor = actor or self.audit.actor
         links = self._require_inventory()
-        protocol = self._protocol()
         themes = [t for t in self.themes() if t["status"] != "rejected"]
         baseline = self._baseline()
         outcome = StepOutcome(step="propositions")
 
         known = {link["id"] for link in links}
-        grades = [g for g in GRADE_ORDER if any(l["grade"] == g for l in links)]
-        theories = self._theories()
+        system, user = self._proposition_prompt()
 
         try:
             result = self.client.ask(
                 "framework:propositions",
-                system=proposition_system(protocol, theories, themes, grades),
-                user=proposition_user(links),
+                system=system,
+                user=user,
                 schema=PropositionAnswer,
                 entity="proposition",
                 max_tokens=self.settings.max_tokens,
@@ -494,6 +549,15 @@ class FrameworkEngine:
         n_kept = n_rejected = n_weak = 0
 
         with self.db.transaction():
+            # A new draft takes the place of the one nobody decided on. What
+            # was accepted, edited or rejected stays and keeps its number.
+            undecided = "SELECT id FROM proposition WHERE status = 'proposed'"
+            for table in ("proposition_link", "framework_element"):
+                self.db.execute(
+                    f"DELETE FROM {table} WHERE proposition_id IN ({undecided})"
+                )
+            self.db.execute("DELETE FROM proposition WHERE status = 'proposed'")
+            numbered = self.db.scalar("SELECT MAX(number) FROM proposition") or 0
             for proposition in returned:
                 cited = proposition.link_ids()
                 missing = [i for i in cited if i not in known]
@@ -545,7 +609,7 @@ class FrameworkEngine:
                 proposition_id = self.db.insert(
                     "proposition",
                     {
-                        "number": n_kept,
+                        "number": numbered + n_kept,
                         "theme_id": by_theme.get(normalise_title(proposition.theme)),
                         "statement": proposition.statement,
                         "mechanism": proposition.mechanism,
@@ -601,9 +665,10 @@ class FrameworkEngine:
         ]
         if listed:
             return listed
-        found: list[str] = []
+        spelling: dict[str, str] = {}
+        used: Counter[str] = Counter()
         for row in self.db.query(
-            "SELECT theories FROM report_extraction WHERE coder_role = 'ai'"
+            "SELECT theories FROM report_extraction WHERE coder_role = 'ai' ORDER BY id"
         ):
             try:
                 entries = json.loads(row["theories"] or "[]")
@@ -614,8 +679,13 @@ class FrameworkEngine:
                     entry.get("name") if isinstance(entry, dict) else str(entry)
                 ) or ""
                 name = name.strip()
-                if name and name not in found:
-                    found.append(name)
+                if name:
+                    key = _theory_key(name)
+                    spelling.setdefault(key, name)
+                    used[key] += 1
+        # The most used first. Hundreds of studies name hundreds of theories,
+        # most of them once, and a framework is not built from the tail.
+        found = [spelling[key] for key, _ in used.most_common(30)]
         return found
 
     def _store_element(
@@ -842,8 +912,13 @@ class FrameworkEngine:
     # -- cost ---------------------------------------------------------------
 
     def estimate(self, step: str) -> CostEstimate:
+        """What the step would cost, from the prompt it would really send."""
         if step == "themes":
-            return self.client.estimate(1, self.settings.max_tokens)
+            return self.client.estimate(
+                [self._theme_prompt(self._linked_constructs())],
+                schema=ThemeAnswer, expected_completion_tokens=1500)
         if step == "propositions":
-            return self.client.estimate(1, self.settings.max_tokens)
-        return self.client.estimate(0, 0)
+            return self.client.estimate(
+                [self._proposition_prompt()],
+                schema=PropositionAnswer, expected_completion_tokens=3500)
+        return self.client.estimate([])

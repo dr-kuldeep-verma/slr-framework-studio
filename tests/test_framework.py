@@ -406,3 +406,40 @@ class TestNoLinkDisappears:
         engine.propose_themes(actor="human:test")
         outcome = engine.draw_integrated_diagram(actor="human:test")
         assert outcome.counts["n_evidenced"] >= 1
+
+
+def test_the_cost_of_each_step_can_be_estimated(graded):
+    engine = engine_for(graded)
+    for step in ("themes", "propositions"):
+        estimate = engine.estimate(step)
+        assert estimate.n_calls == 1
+        assert estimate.prompt_tokens > 0
+    assert engine.estimate("figures").n_calls == 0
+
+
+def test_themes_can_be_proposed_again(graded):
+    engine = engine_for(graded)
+    engine.propose_themes(actor="human:test")
+    engine.propose_themes(actor="human:test")
+    themes = engine.themes()
+    assert len({t["name"] for t in themes}) == len(themes)
+    placed = [c["id"] for t in themes for c in engine.theme_constructs(t["id"])]
+    assert len(placed) == len(set(placed))
+    for theme in themes:
+        engine.decide_theme(theme["id"], approved=True, actor="human:test")
+    engine.propose_themes(actor="human:test")
+    assert len(engine.themes()) == len(themes)
+
+
+def test_a_second_draft_replaces_only_what_nobody_decided(graded):
+    engine = engine_for(graded)
+    engine.propose_themes(actor="human:test")
+    engine.draft_propositions(actor="human:test")
+    first = engine.propositions()
+    engine.decide_proposition(first[0]["id"], accepted=True, actor="human:test")
+    engine.draft_propositions(actor="human:test")
+    now = engine.propositions()
+    assert [p for p in now if p["status"] == "accepted"][0]["id"] == first[0]["id"]
+    assert len(now) == len(first) + 1
+    numbers = [p["number"] for p in now if p["number"]]
+    assert len(numbers) == len(set(numbers))

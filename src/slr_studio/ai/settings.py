@@ -31,6 +31,7 @@ _KEYS = {
     "budget_usd": "ai.budget_usd",
     "use_cache": "ai.use_cache",
     "offline": "ai.offline",
+    "save_tokens": "ai.save_tokens",
 }
 
 
@@ -46,6 +47,8 @@ class ModelSettings:
     #: `ai_call` like any other provider so nobody can mistake a demo run for
     #: a real one.
     offline: bool = False
+    #: Send each step only the parts of a paper it needs.
+    save_tokens: bool = True
 
     def resolved_model(self) -> str:
         if self.model:
@@ -67,6 +70,7 @@ class ModelSettings:
             "budget_usd": self.budget_usd,
             "use_cache": self.use_cache,
             "offline": self.offline,
+            "save_tokens": self.save_tokens,
         }
 
 
@@ -104,6 +108,7 @@ def load_settings(project) -> ModelSettings:
         budget_usd=float(budget) if budget else None,
         use_cache=(db.get_meta(_KEYS["use_cache"], "1") or "1") == "1",
         offline=(db.get_meta(_KEYS["offline"], "0") or "0") == "1",
+        save_tokens=(db.get_meta(_KEYS["save_tokens"], "1") or "1") == "1",
     )
 
 
@@ -118,6 +123,7 @@ def save_settings(project, settings: ModelSettings, *, actor: str | None = None)
         )
         db.set_meta(_KEYS["use_cache"], "1" if settings.use_cache else "0")
         db.set_meta(_KEYS["offline"], "1" if settings.offline else "0")
+        db.set_meta(_KEYS["save_tokens"], "1" if settings.save_tokens else "0")
         project.audit.log(
             "project",
             "model_settings_changed",

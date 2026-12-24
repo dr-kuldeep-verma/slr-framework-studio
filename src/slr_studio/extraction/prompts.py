@@ -24,9 +24,11 @@ __all__ = [
     "extraction_user",
     "direction_system",
     "direction_user",
+    "directions_system",
+    "directions_user",
 ]
 
-PROMPT_VERSION = "extract-1.0"
+PROMPT_VERSION = "extract-1.1"
 
 _EXTRACTION_RULES = """
 Rules you must follow:
@@ -186,3 +188,40 @@ def direction_user(predictor: str, outcome: str, quote: str) -> str:
         f"Quotation from the report:\n\"{quote}\"\n\n"
         "Which direction does the quotation state?"
     )
+
+
+def directions_system() -> str:
+    """The blind check, for all of a report's quotations at once."""
+    return "\n\n".join(
+        [
+            "You are checking several sentences from a research report.",
+            "Each numbered statement gives two things the report measured and "
+            "a quotation from it. For each, say which direction of "
+            "relationship the quotation states between them, using only the "
+            "words in that quotation. Judge every statement on its own: one "
+            "says nothing about another.",
+            "- \"positive\": more of the first goes with more of the second.\n"
+            "- \"negative\": more of the first goes with less of the second.\n"
+            "- \"none\": the quotation states there is no relationship.\n"
+            "- \"mixed\": it states the relationship differs by case or group.\n"
+            "- \"unclear\": the quotation does not state a direction, or does "
+            "not state a relationship between these two things at all.",
+            "Do not infer from what is usually found, from the labels alone, "
+            "or from what the authors probably meant. If the words do not say "
+            "it, answer \"unclear\".",
+            "Answer every number, with a single JSON object and nothing else:\n"
+            '{"checks": [{"item": <number>, '
+            '"direction": "positive"|"negative"|"none"|"mixed"|"unclear",\n'
+            ' "note": "<a few words, only when it is not positive or negative>"}]}',
+        ]
+    )
+
+
+def directions_user(items: list[tuple[str, str, str]]) -> str:
+    blocks = [
+        f"Statement {number}\nFirst thing measured: {predictor}\n"
+        f"Second thing measured: {outcome}\n"
+        f"Quotation from the report:\n\"{quote}\""
+        for number, (predictor, outcome, quote) in enumerate(items, start=1)
+    ]
+    return "\n\n".join(blocks) + "\n\nWhich direction does each quotation state?"

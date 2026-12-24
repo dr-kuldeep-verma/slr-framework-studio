@@ -799,7 +799,7 @@ def run_pipeline_benchmark(
         ft_client = client("fulltext")
         eligibility = EligibilityEngine(
             project, ft_client,
-            EligibilitySettings(max_tokens=tokens["fulltext"], budget_usd=None),
+            EligibilitySettings(max_tokens=tokens["fulltext"], budget_usd=None, trim=False),
         )
         if not project.db.get_meta("pipeline.confirmed"):
             estimate = eligibility.estimate()
@@ -875,7 +875,9 @@ def run_pipeline_benchmark(
         # 6. Extraction: the AI first pass, then accepted unread.
         extractor = ExtractionEngine(
             project, client("extract"),
-            ExtractionSettings(max_tokens=tokens["extract"], second_coder_fraction=0.0, second_coder_minimum=0),
+            ExtractionSettings(max_tokens=tokens["extract"], second_coder_fraction=0.0, second_coder_minimum=0,
+                               # as in the published benchmark
+                               trim=False, batch_directions=False),
         )
         if not _done(project, "extract"):
             outcome = extractor.run(

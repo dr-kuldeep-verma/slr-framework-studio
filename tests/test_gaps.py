@@ -302,3 +302,29 @@ class TestEvidenceGapMap:
         assert {"svg", "png", "xlsx"} <= formats
         for path in written:
             assert path.is_file() and path.stat().st_size > 200
+
+
+def test_the_cost_of_drafting_studies_can_be_estimated(reviewed):
+    engine = engine_for(reviewed)
+    assert engine.estimate("studies").n_calls == 0
+    engine.find_gaps(actor="human:test")
+    estimate = engine.estimate("studies")
+    assert 1 <= estimate.n_calls <= 5
+    assert estimate.prompt_tokens > 0
+
+
+def test_an_untested_pair_ranks_by_how_much_its_halves_are_studied():
+    from slr_studio.gaps.detect import Corpus, Link, find_evidence_gaps
+    from slr_studio.gaps.engine import GapEngine
+
+    links = [Link(1, "Trust", "Reuse", n_datasets=9), Link(2, "Price", "Visit", n_datasets=9),
+             Link(3, "Mood", "Trust", n_datasets=2)]
+    corpus = Corpus(constructs=("Mood", "Price", "Reuse", "Trust", "Visit"), links=links)
+    standing = {
+        (c.counts["predictor"], c.counts["outcome"]): GapEngine._standing(c, corpus)
+        for c in find_evidence_gaps(corpus)
+    }
+    assert standing[("Trust", "Visit")] == 1.0
+    assert standing[("Visit", "Mood")] == 0.0
+    reverse = next(c for c in find_evidence_gaps(corpus) if c.cell_key == "Reuse x Trust")
+    assert "opposite direction" in reverse.statement.body

@@ -38,6 +38,10 @@ class AuthenticationError(ProviderError):
     retryable = False
 
 
+class ConnectionLostError(ProviderError):
+    """The service could not be reached at all: usually the user's network."""
+
+
 class RateLimitError(ProviderError):
     """Too many requests. Back off and try again."""
 

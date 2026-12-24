@@ -287,7 +287,8 @@ def cmd_fulltext(args: argparse.Namespace) -> int:
             project,
             AIClient(project, provider_from_settings(settings), stage="fulltext",
                      use_cache=settings.use_cache),
-            EligibilitySettings(budget_usd=settings.budget_usd),
+            EligibilitySettings(
+                budget_usd=settings.budget_usd, trim=settings.save_tokens),
         )
         if not args.yes:
             estimate = engine.estimate()
@@ -326,6 +327,8 @@ def cmd_extract(args: argparse.Namespace) -> int:
             ExtractionSettings(
                 budget_usd=settings.budget_usd,
                 verify_directions=not args.no_verify,
+                trim=settings.save_tokens,
+                batch_directions=settings.save_tokens,
             ),
         )
         if not args.yes:

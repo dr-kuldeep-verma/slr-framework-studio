@@ -292,6 +292,16 @@ class ModelSettingsDialog(QDialog):
         )
         self.cache_check.setChecked(settings.use_cache)
         more_layout.addWidget(self.cache_check)
+        self.save_tokens_check = QCheckBox(
+            "Send only the parts of each paper a step needs (uses far fewer tokens)"
+        )
+        self.save_tokens_check.setChecked(settings.save_tokens)
+        self.save_tokens_check.setToolTip(
+            "Leaves out the reference list and the literature review, and checks "
+            "a report's directions in one call. Quotations are still checked "
+            "against the whole paper. Untick to send whole papers."
+        )
+        more_layout.addWidget(self.save_tokens_check)
         self.offline_check = QCheckBox(
             "Use the built-in demonstration screener instead of a real model"
         )
@@ -1022,6 +1032,7 @@ class ModelSettingsDialog(QDialog):
             budget_usd=(self.budget_spin.value() or None) if choice == CHOICE_API else None,
             use_cache=self.cache_check.isChecked(),
             offline=self.offline_check.isChecked(),
+            save_tokens=self.save_tokens_check.isChecked(),
         )
 
     def accept(self) -> None:

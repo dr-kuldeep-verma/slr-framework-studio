@@ -31,6 +31,7 @@ class TestSection1Navigator:
         expected = [
             "Project", "Import", "Deduplicate", "Screen", "Retrieve",
             "Full-text", "Extract", "Synthesise", "Framework", "Gap Finder",
+            "Write",  # added after the spec: the draft manuscript
             "Export",
         ]
         assert [label for _, label in STAGES] == expected

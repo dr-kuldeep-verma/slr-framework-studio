@@ -23,18 +23,22 @@ from typing import Any, Callable
 
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
+from ..fulltext.condense import condense_pages
 from ..fulltext.pdf import PdfPage, find_quote
 from ..fulltext.prompts import render_report
 from .prompts import (
     PROMPT_VERSION,
     direction_system,
     direction_user,
+    directions_system,
+    directions_user,
     extraction_system,
     extraction_user,
 )
 from .schemas import (
     DESIGN_FAMILIES,
     DirectionCheck,
+    DirectionChecks,
     ExtractionAnswer,
     Relationship,
     ReportExtraction,
@@ -49,6 +53,9 @@ __all__ = [
 
 ProgressFn = Callable[[int, int, str], None]
 StopFn = Callable[[], bool]
+
+#: How many relationships one direction check covers.
+DIRECTION_BATCH = 25
 
 _RECORD_COLUMNS = "id, title, abstract, year, journal, doc_type, language, authors"
 
@@ -65,6 +72,10 @@ class ExtractionSettings:
     budget_usd: float | None = None
     #: Re-derive every relationship's direction from its quotation.
     verify_directions: bool = True
+    #: Leave out the reference list and the literature review. See condense.py.
+    trim: bool = True
+    #: Check a report's directions in one call rather than one call each.
+    batch_directions: bool = True
     #: Share of reports a second person is asked to code independently.
     second_coder_fraction: float = 0.20
     second_coder_minimum: int = 3
@@ -76,6 +87,8 @@ class ExtractionSettings:
             "head_pages": self.head_pages,
             "budget_usd": self.budget_usd,
             "verify_directions": self.verify_directions,
+            "trim": self.trim,
+            "batch_directions": self.batch_directions,
             "second_coder_fraction": self.second_coder_fraction,
             "second_coder_minimum": self.second_coder_minimum,
             "prompt_version": PROMPT_VERSION,
@@ -176,6 +189,11 @@ class ExtractionEngine:
             )
         ]
 
+    def _sent(self, pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The pages as the model is shown them; quotations are checked against
+        the stored ones."""
+        return condense_pages(pages, "extraction") if self.settings.trim else pages
+
     def counts(self) -> dict[str, int]:
         row = self.db.query_one("SELECT * FROM v_extraction_progress")
         return dict(row) if row else {}
@@ -209,7 +227,7 @@ class ExtractionEngine:
         prompts = []
         for record in records:
             text, _ = render_report(
-                self._pages(record["id"]),
+                self._sent(self._pages(record["id"])),
                 max_chars=self.settings.max_report_chars,
                 head_pages=self.settings.head_pages,
             )
@@ -219,8 +237,8 @@ class ExtractionEngine:
         )
         if self.settings.verify_directions:
             estimate.notes.append(
-                "Each relationship is then checked by a second, much smaller "
-                "call that re-derives its direction from the quotation."
+                "The directions found in each report are then checked by a "
+                "second, much smaller call that sees only the quotations."
             )
         return estimate
 
@@ -320,7 +338,7 @@ class ExtractionEngine:
         record_id = record["id"]
         pages = self._pages(record_id)
         report_text, _ = render_report(
-            pages,
+            self._sent(pages),
             max_chars=self.settings.max_report_chars,
             head_pages=self.settings.head_pages,
         )
@@ -359,11 +377,14 @@ class ExtractionEngine:
                 )
                 outcome.n_queued += 1
 
+        to_check = [(rid, rel) for rid, rel, _ in stored
+                    if self.settings.verify_directions and rel.quote]
+        checks = self._ask_directions(record_id, to_check)
         for relationship_id, relationship, problems in stored:
             mismatch = False
-            if self.settings.verify_directions and relationship.quote:
-                agrees, note = self._check_direction(
-                    relationship, relationship_id, outcome
+            if relationship_id in checks:
+                agrees, note = self._record_direction(
+                    relationship, relationship_id, *checks[relationship_id], outcome
                 )
                 if agrees is False:
                     problems = problems + [note]
@@ -524,27 +545,63 @@ class ExtractionEngine:
             problems.append(location.detail)
         return relationship_id, problems
 
-    def _check_direction(
+    def _ask_directions(
+        self, record_id: int, items: list[tuple[int, Relationship]]
+    ) -> dict[int, tuple[DirectionCheck, int | None]]:
+        """Re-derive directions from the quotations alone.
+
+        One call covers a report's relationships: the instructions are sent
+        once instead of a dozen times. The model still sees only labels and
+        quotations, never the direction recorded. Anything it leaves out is
+        asked about on its own.
+        """
+        answers: dict[int, tuple[DirectionCheck, int | None]] = {}
+        if self.settings.batch_directions and len(items) > 1:
+            for start in range(0, len(items), DIRECTION_BATCH):
+                batch = items[start:start + DIRECTION_BATCH]
+                if len(batch) < 2:
+                    continue
+                result = self.client.ask(
+                    "extract:direction",
+                    system=directions_system(),
+                    user=directions_user([
+                        (r.predictor_label, r.outcome_label, r.quote) for _, r in batch]),
+                    schema=DirectionChecks,
+                    entity="record",
+                    entity_id=record_id,
+                    max_tokens=60 * len(batch) + 200,
+                )
+                for check in result.value.checks:
+                    if 1 <= check.item <= len(batch):
+                        answers.setdefault(batch[check.item - 1][0], (check, result.ai_call_id))
+        for relationship_id, relationship in items:
+            if relationship_id in answers:
+                continue
+            result = self.client.ask(
+                "extract:direction",
+                system=direction_system(),
+                user=direction_user(
+                    relationship.predictor_label,
+                    relationship.outcome_label,
+                    relationship.quote,
+                ),
+                schema=DirectionCheck,
+                entity="relationship",
+                entity_id=relationship_id,
+                max_tokens=200,
+            )
+            answers[relationship_id] = (result.value, result.ai_call_id)
+        return answers
+
+    def _record_direction(
         self,
         relationship: Relationship,
         relationship_id: int,
+        check: DirectionCheck,
+        ai_call_id: int | None,
         outcome: ExtractionOutcome | None,
     ) -> tuple[bool | None, str]:
-        """Re-derive the direction from the quotation alone."""
-        result = self.client.ask(
-            "extract:direction",
-            system=direction_system(),
-            user=direction_user(
-                relationship.predictor_label,
-                relationship.outcome_label,
-                relationship.quote,
-            ),
-            schema=DirectionCheck,
-            entity="relationship",
-            entity_id=relationship_id,
-            max_tokens=200,
-        )
-        check: DirectionCheck = result.value
+        """Compare the check with what was extracted, and store both."""
         if outcome:
             outcome.n_directions_checked += 1
 
@@ -570,7 +627,7 @@ class ExtractionEngine:
                 check.direction,
                 None if agrees is None else (1 if agrees else 0),
                 check.note or note,
-                result.ai_call_id,
+                ai_call_id,
                 relationship_id,
             ),
         )

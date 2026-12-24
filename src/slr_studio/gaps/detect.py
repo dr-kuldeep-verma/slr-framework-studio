@@ -22,9 +22,11 @@ end to it.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Sequence
 
+from ..core.countries import countries_in
 from ..core.frameworks import BUILT_IN
 
 __all__ = [
@@ -74,6 +76,39 @@ THIN_CELL = 2
 CONTEXT_DIMENSIONS = (
     "country", "region", "income_group", "setting", "population", "activity",
 )
+
+#: A dimension with more categories than this is written in the studies' own
+#: words, and its categories are compared only where they recur.
+MANY_CATEGORIES = 20
+RECURS = 3
+
+
+def context_values(item: Any, dimension: str) -> tuple[str, ...]:
+    """The categories one dataset or report falls in on one dimension."""
+    text = getattr(item, dimension, "") or ""
+    values = countries_in(text) if dimension == "country" else ((text,) if text else ())
+    return tuple(values) or ("not reported",)
+
+
+def context_categories(
+    dimension: str, datasets: Sequence[Any], reports: Sequence[Any] = ()
+) -> list[str]:
+    """The categories worth crossing the constructs against.
+
+    Settings and populations are described freely, so in a large review almost
+    every study is its own category, and an empty cell there says only that no
+    other study used the same sentence. Past MANY_CATEGORIES, a category counts
+    when at least RECURS datasets share it. A dimension nobody recorded gives
+    none.
+    """
+    counts = Counter(v for d in datasets for v in context_values(d, dimension))
+    values = set(counts) | {v for r in reports for v in context_values(r, dimension)}
+    if values == {"not reported"}:
+        return []
+    if len(values) > MANY_CATEGORIES:
+        values = {v for v in values if counts[v] >= RECURS} - {"not reported"}
+    return sorted(values)
+
 
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 
@@ -232,7 +267,14 @@ def find_evidence_gaps(corpus: Corpus) -> list[GapCandidate]:
             n_datasets = link.n_datasets if link else 0
             if n_datasets > 1:
                 continue
-            if n_datasets == 0:
+            reverse = by_pair.get((outcome, predictor))
+            if n_datasets == 0 and reverse is not None and reverse.n_datasets:
+                body = (
+                    f"No dataset tests {predictor} as a source of {outcome} "
+                    f"(0 of {total} dataset(s)); {reverse.n_datasets} test(s) "
+                    "the opposite direction."
+                )
+            elif n_datasets == 0:
                 body = (
                     f"No dataset measures {predictor} together with {outcome} "
                     f"(0 of {total} dataset(s))."
@@ -513,28 +555,26 @@ def find_population_gaps(corpus: Corpus) -> list[GapCandidate]:
         # but contributes no dataset is exactly the empty cell worth
         # reporting. The counting unit stays the dataset, because that is
         # what votes.
-        values = sorted(
-            {
-                (getattr(dataset, dimension) or "not reported")
-                for dataset in corpus.datasets
-            }
-            | {
-                (getattr(report, dimension, "") or "not reported")
-                for report in corpus.reports
-            }
-        )
+        values = context_categories(dimension, corpus.datasets, corpus.reports)
         if not values:
             continue
+        seen = [
+            (
+                dataset,
+                set(context_values(dataset, dimension)),
+                {
+                    construct
+                    for record_id in dataset.record_ids
+                    for construct in constructs_by_record.get(record_id, ())
+                },
+            )
+            for dataset in corpus.datasets
+        ]
         for construct in corpus.constructs:
             for value in values:
                 datasets = [
-                    dataset
-                    for dataset in corpus.datasets
-                    if (getattr(dataset, dimension) or "not reported") == value
-                    and any(
-                        construct in constructs_by_record.get(record_id, set())
-                        for record_id in dataset.record_ids
-                    )
+                    dataset for dataset, found_in, measured in seen
+                    if value in found_in and construct in measured
                 ]
                 if len(datasets) > THIN_CELL:
                     continue

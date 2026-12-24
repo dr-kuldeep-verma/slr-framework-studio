@@ -128,7 +128,9 @@ class LinkageJudgement(BaseModel):
 
     same_dataset: Literal["yes", "no", "unclear"]
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
-    reason: str = Field(min_length=5)
+    #: Wanted, not required: a plain "no" is an answer, and refusing it for
+    #: want of a reason stopped the whole run.
+    reason: str = ""
     shared_signals: list[str] = Field(default_factory=list)
 
 

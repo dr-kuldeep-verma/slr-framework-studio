@@ -60,12 +60,12 @@ class ThemeAnswer(BaseModel):
 class ProposedProposition(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    statement: str = Field(min_length=10, max_length=600)
-    mechanism: str = Field(min_length=1, max_length=900)
+    statement: str = Field(min_length=10, max_length=1500)
+    mechanism: str = Field(min_length=1, max_length=2000)
     theories: list[str] = Field(default_factory=list)
     moderators: str = ""
     boundary_conditions: str = ""
-    falsifying_test: str = Field(min_length=1, max_length=900)
+    falsifying_test: str = Field(min_length=1, max_length=2000)
     element_kind: Literal[
         "evidenced_link", "proposed_mechanism", "untested_pathway"
     ] = "evidenced_link"

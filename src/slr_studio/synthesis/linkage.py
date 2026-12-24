@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..core.countries import countries_in
+
 __all__ = ["score_shared_dataset", "author_surnames", "overlap"]
 
 #: How much each signal contributes. Authors are weighted highest because a
@@ -109,8 +111,8 @@ def score_shared_dataset(
         score += _WEIGHTS["setting"] * setting_overlap
         signals["setting"] = round(setting_overlap, 3)
 
-    country_a = str(a.get("country") or "").strip().casefold()
-    country_b = str(b.get("country") or "").strip().casefold()
+    country_a = set(countries_in(str(a.get("country") or "")))
+    country_b = set(countries_in(str(b.get("country") or "")))
     if country_a and country_a == country_b:
         score += _WEIGHTS["country"]
         signals["country"] = a.get("country")

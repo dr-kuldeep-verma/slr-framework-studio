@@ -26,6 +26,7 @@ from ..ai.base import ProviderError, RateLimitError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from .pdf import PdfPage, find_quote
+from .condense import condense_pages
 from .prompts import (
     PROMPT_VERSION,
     assessor_system,
@@ -68,6 +69,9 @@ class EligibilitySettings:
     #: Send every include to a human as well. On by default: at this stage an
     #: inclusion decides what the review is made of.
     review_all_inclusions: bool = True
+    #: Leave out what eligibility does not turn on: the reference list, the
+    #: literature review and the results. See condense.py.
+    trim: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -76,6 +80,7 @@ class EligibilitySettings:
             "head_pages": self.head_pages,
             "budget_usd": self.budget_usd,
             "review_all_inclusions": self.review_all_inclusions,
+            "trim": self.trim,
             "prompt_version": PROMPT_VERSION,
         }
 
@@ -163,6 +168,11 @@ class EligibilityEngine:
             )
         ]
 
+    def _sent(self, pages: list[dict[str, Any]], scope: str = "eligibility"):
+        """The pages as the model is shown them. Quotations are checked against
+        the stored pages, not against these."""
+        return condense_pages(pages, scope) if self.settings.trim else pages
+
     def counts(self) -> dict[str, int]:
         row = self.db.query_one("SELECT * FROM v_prisma_fulltext")
         return dict(row) if row else {}
@@ -196,7 +206,7 @@ class EligibilityEngine:
         prompts: list[tuple[str, str]] = []
         for record in records:
             text, _ = render_report(
-                self._pages(record["id"]),
+                self._sent(self._pages(record["id"])),
                 max_chars=self.settings.max_report_chars,
                 head_pages=self.settings.head_pages,
             )
@@ -322,7 +332,7 @@ class EligibilityEngine:
         record_id = record["id"]
         pages = self._pages(record_id)
         report_text, shown = render_report(
-            pages,
+            self._sent(pages, "whole" if second_look else "eligibility"),
             max_chars=SECOND_LOOK_CHARS if second_look else self.settings.max_report_chars,
             head_pages=self.settings.head_pages,
         )
@@ -392,7 +402,8 @@ class EligibilityEngine:
         system = second_look_system(protocol_text, self.project.exclusion_codes())
         prompts = []
         for record in self.unclear_to_settle():
-            text, _ = render_report(self._pages(record["id"]), max_chars=SECOND_LOOK_CHARS)
+            text, _ = render_report(
+                self._sent(self._pages(record["id"]), "whole"), max_chars=SECOND_LOOK_CHARS)
             prompts.append((system, second_look_user(record, text, self._doubt(record["id"]))))
         return self.client.estimate(
             prompts, schema=EligibilityAnswer, expected_completion_tokens=220)
@@ -707,7 +718,7 @@ class EligibilityEngine:
         if record is None:
             raise EligibilityError(f"There is no record {record_id}.")
         report_text, _ = render_report(
-            self._pages(record_id),
+            self._sent(self._pages(record_id)),
             max_chars=self.settings.max_report_chars,
             head_pages=self.settings.head_pages,
         )
@@ -731,7 +742,7 @@ class EligibilityEngine:
         if record is None:
             raise EligibilityError(f"There is no record {record_id}.")
         report_text, _ = render_report(
-            self._pages(record_id),
+            self._sent(self._pages(record_id)),
             max_chars=self.settings.max_report_chars,
             head_pages=self.settings.head_pages,
         )
@@ -816,6 +827,10 @@ class EligibilityEngine:
             self._set_status(
                 record_id, decision, answer.exclusion_code, "human", actor
             )
+            if decision == "include":
+                self._bring_back(record_id)
+            else:
+                self._set_aside(record_id)
             self.db.execute(
                 "UPDATE review_queue SET resolved_at = ?, resolution = ? "
                 "WHERE record_id = ? AND stage = 'fulltext' AND resolved_at IS NULL",
@@ -838,6 +853,68 @@ class EligibilityEngine:
                             "confirmed_ai": previous is not None},
                     actor=actor,
                 )
+
+    # -- a decision that changes after extraction ----------------------------
+
+    def _set_aside(self, record_id: int) -> None:
+        """Take a report's extraction out of everything that counts it.
+
+        The synthesis, the gaps and the exports all read the extraction
+        tables. A study excluded after it was extracted has to leave them, or
+        it would go on voting. Its rows are kept in full and come back if the
+        report is included again.
+        """
+        rows = {table: [dict(r) for r in self.db.query(
+                    f"SELECT * FROM {table} WHERE record_id = ?", (record_id,))]
+                for table in ("report_extraction", "relationship")}
+        if not any(rows.values()):
+            return
+        now = utc_now()
+        mine = "(SELECT id FROM relationship WHERE record_id = ?)"
+        self.db.execute(
+            "INSERT INTO set_aside_extraction(record_id, rows, created_at) VALUES(?, ?, ?) "
+            "ON CONFLICT(record_id) DO UPDATE SET rows = excluded.rows, "
+            "created_at = excluded.created_at",
+            (record_id, json.dumps(rows, ensure_ascii=False), now))
+        self.db.execute(f"DELETE FROM harmonised_relationship WHERE relationship_id IN {mine}",
+                        (record_id,))
+        self.db.execute(f"UPDATE gap_evidence SET relationship_id = NULL "
+                        f"WHERE relationship_id IN {mine}", (record_id,))
+        for table in ("relationship", "report_extraction"):
+            self.db.execute(f"DELETE FROM {table} WHERE record_id = ?", (record_id,))
+        self.db.execute(
+            "UPDATE review_queue SET resolved_at = ?, resolution = 'report excluded' "
+            "WHERE record_id = ? AND stage = 'extract' AND resolved_at IS NULL",
+            (now, record_id))
+
+    def _bring_back(self, record_id: int) -> None:
+        row = self.db.query_one(
+            "SELECT rows FROM set_aside_extraction WHERE record_id = ?", (record_id,))
+        if row is None:
+            return
+        for table, rows in json.loads(row["rows"]).items():
+            if self.db.query_one(f"SELECT 1 FROM {table} WHERE record_id = ?", (record_id,)):
+                continue  # extracted afresh since
+            for data in rows:
+                self.db.insert(table, data)
+        self.db.execute("DELETE FROM set_aside_extraction WHERE record_id = ?", (record_id,))
+
+    def exclude_many(
+        self, items: list[tuple[int, str, str]], *, actor: str | None = None
+    ) -> int:
+        """Exclude several included reports, each with its own code and reason."""
+        codes = {c["code"] for c in self.project.exclusion_codes()} | {"Other"}
+        included = {r["id"] for r in self.included_records()}
+        for record_id, code, reason in items:
+            if record_id not in included:
+                raise EligibilityError(f"Report {record_id} is not an included study.")
+            if code not in codes:
+                raise EligibilityError(f"{code!r} is not one of this review's exclusion codes.")
+        with self.db.transaction():
+            for record_id, code, reason in items:
+                self.resolve(record_id, "exclude", exclusion_code=code, reason=reason,
+                             actor=actor)
+        return len(items)
 
     # -- reporting ---------------------------------------------------------
 

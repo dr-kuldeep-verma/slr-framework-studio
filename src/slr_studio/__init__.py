@@ -37,8 +37,10 @@ __license__ = "AGPL-3.0-or-later"
 #: v10 records whether the framework is built bottom-up or top-down and
 #: the constructs a top-down review declares in advance. v11 adds
 #: reviewer-defined question frameworks with their stages, and the
-#: theory those a priori constructs are drawn from.
-SCHEMA_VERSION = 11
+#: theory those a priori constructs are drawn from. v12 adds the manuscript
+#: and lets a label mapping say outright that a label runs backwards. v13
+#: sets aside the extraction of a report that is excluded later.
+SCHEMA_VERSION = 13
 
 #: The ordered workflow. The UI navigator and the audit log both use these keys.
 STAGES = (
@@ -52,5 +54,6 @@ STAGES = (
     ("synthesise", "Synthesise"),
     ("framework", "Framework"),
     ("gaps", "Gap Finder"),
+    ("write", "Write"),
     ("export", "Export"),
 )

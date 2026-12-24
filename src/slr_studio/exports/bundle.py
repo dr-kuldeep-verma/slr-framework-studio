@@ -101,6 +101,9 @@ SECTION_12: tuple[Item, ...] = (
     Item("methods", "methods-draft.docx",
          "SELECT COUNT(*) FROM project",
          "Methods draft, with the AI-use statement"),
+    Item("manuscript", "manuscript.docx",
+         "SELECT COUNT(*) FROM manuscript_section",
+         "The paper as drafted on the Write page (Word)"),
     Item("audit_log", "audit-log.xlsx",
          "SELECT COUNT(*) FROM audit_log",
          "The full audit log, with its verification and every AI call"),
@@ -174,10 +177,17 @@ def _writers(project, folder: Path) -> dict[str, Callable[[], Any]]:
         "methods": lambda: write_methods_draft(
             project, folder / "methods-draft.docx"
         ),
+        "manuscript": lambda: _manuscript(project, folder / "manuscript.docx"),
         "audit_log": lambda: write_audit_log(
             project, folder / "audit-log.xlsx"
         ),
     }
+
+
+def _manuscript(project, path: Path) -> Path:
+    from ..writing import write_manuscript  # the writer uses this package
+
+    return write_manuscript(project, path)
 
 
 def _existing_figures(project) -> list[Path]:

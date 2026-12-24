@@ -22,7 +22,7 @@ __all__ = [
 
 #: Bumped when a prompt changes, so cached answers from an older wording are
 #: not reused.
-PROMPT_VERSION = "framework-1"
+PROMPT_VERSION = "framework-2"
 
 
 def theme_system(protocol: str, objectives: str) -> str:
@@ -99,6 +99,12 @@ Hard rules:
   suggesting rather than one the evidence shows.
 - An "evidenced_link" proposition must cite at least one link.
 
+Draft between five and nine propositions that together make one framework.
+Build them on the strong and moderate links, and give the contested links a
+proposition that says the effect depends on conditions. Join links that form
+one argument (for example A raises B, and B raises C) in one proposition.
+Do not write one proposition per link.
+
 Theories the reviewer listed:
 {theory_list}
 
@@ -118,6 +124,26 @@ Answer as JSON: {{"propositions": [{{"statement": ..., "mechanism": ...,
 "theme": ...}}]}}"""
 
 
+#: Above this many links, those resting on one dataset are counted and not sent.
+SEND_ALL_UP_TO = 150
+
+
+def links_to_send(links: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The links a framework can rest on.
+
+    A large review has hundreds of links that a single dataset reported once.
+    They cost most of the tokens and cannot carry a proposition, so past a
+    certain size the model is told how many there are and shown the rest.
+    """
+    links = [
+        link for link in links if link["predictor_name"] != link["outcome_name"]
+    ] or list(links)
+    if len(links) <= SEND_ALL_UP_TO:
+        return list(links)
+    kept = [link for link in links if link.get("grade") not in ("tentative", "asserted")]
+    return kept or list(links)
+
+
 def render_inventory(links: Sequence[dict[str, Any]]) -> str:
     """The graded inventory as the model sees it: ids, constructs, grades."""
     lines = [
@@ -125,7 +151,14 @@ def render_inventory(links: Sequence[dict[str, Any]]) -> str:
         "cite.",
         "",
     ]
-    for link in links:
+    shown = links_to_send(links)
+    if len(shown) < len(links):
+        lines[-1:] = [
+            f"{len(links) - len(shown)} more link(s) are left out here. They rest "
+            "on too little for a proposition, or join a construct to itself.",
+            "",
+        ]
+    for link in shown:
         interval = ""
         if link.get("ci_low") is not None:
             interval = (
@@ -135,6 +168,8 @@ def render_inventory(links: Sequence[dict[str, Any]]) -> str:
             f"- L{link['id']}: {link['predictor_name']} → {link['outcome_name']}"
             f" | {link['direction']} | {link['grade']}"
             f" | {link['n_datasets']} dataset(s)"
+            f" ({link.get('n_agree', 0)} agree, {link.get('n_oppose', 0)} oppose,"
+            f" {link.get('n_null', 0)} no effect)"
             f", {link.get('n_countries', 0)} country(ies){interval}"
         )
     return "\n".join(lines)

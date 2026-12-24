@@ -138,6 +138,8 @@ class MockProvider(Provider):
             "propose_codes": self._propose_codes,
             "extractor": self._extract,
             "direction": self._direction,
+            "writer": self._write_section,
+            "directions": self._directions,
             "codebook": self._codebook,
             "mapper": self._map_labels,
             "linkage": self._linkage,
@@ -180,6 +182,10 @@ class MockProvider(Provider):
             return "contradiction"
         if "extracting data from a report" in head:
             return "extractor"
+        if "drafting one section of the manuscript" in head:
+            return "writer"
+        if "checking several sentences" in head:
+            return "directions"
         if "checking one sentence" in head:
             return "direction"
         if "giving a second and last look" in head:
@@ -491,6 +497,29 @@ class MockProvider(Provider):
             },
             "relationships": relationships,
         }
+
+    @staticmethod
+    def _write_section(user: str) -> dict[str, Any]:
+        """A plain listing of the evidence, so the demo has a paper to open."""
+        title = re.search(r"THE SECTION TO WRITE: (.+)", user)
+        lines = re.findall(
+            r"^- (.+?) → (.+?): (\w+), grade (\w+); (\d+) dataset.*?Studies: (.+)$",
+            user, re.MULTILINE)
+        text = (f"This is demonstration text for the {title[1].lower() if title else 'section'}. "
+                "Choose a real model to have it drafted.")
+        for a, b, direction, grade, n, ids in lines[:4]:
+            cites = "; ".join(re.findall(r"#\d+", ids)[:3])
+            text += (f"\n\nThe link from {a} to {b} was {direction}, graded {grade}, "
+                     f"across {n} dataset(s) [{cites}].")
+        return {"text": text}
+
+    @classmethod
+    def _directions(cls, user: str) -> dict[str, Any]:
+        blocks = re.split(r"(?m)^Statement (\d+)\n", user)[1:]
+        return {"checks": [
+            {"item": int(number)} | cls._direction(text)
+            for number, text in zip(blocks[::2], blocks[1::2])
+        ]}
 
     @staticmethod
     def _direction(user: str) -> dict[str, Any]:

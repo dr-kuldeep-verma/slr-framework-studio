@@ -681,7 +681,7 @@ class SynthesisePage(StagePage):
         engine = self._engine()
         self._run_step(
             engine.explain_contradictions, title="Explain the contested links",
-            estimate_step="contradiction",
+            estimate_step="contradiction", on_progress=self._progress,
         )
 
     def _decide_contradiction(self, accepted: bool) -> None:

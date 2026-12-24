@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import html
+from collections import Counter
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -27,6 +29,7 @@ from ...ai.client import AIClient
 from ...ai.settings import load_settings, provider_from_settings
 from ...core.protocol import ProtocolError
 from ...fulltext import EligibilityEngine, EligibilitySettings
+from ...fulltext.decision_list import read_exclusion_list
 from ...fulltext.engine import EligibilityError
 from ..dialogs import NewCodesDialog, confirm_cost
 from ..widgets import FlowLayout, SimpleTable, section_label
@@ -187,7 +190,21 @@ class FullTextPage(StagePage):
         layout.addWidget(section_label("The studies the synthesis will be built from"))
         self.included_table = SimpleTable(["Record", "Meets", "Year", "Title", "Journal", "DOI"],
                                           stretch_columns=[3])
+        self.included_table.setMinimumHeight(260)
         layout.addWidget(self.included_table, 1)
+        row = FlowLayout()
+        self.exclude_selected_button = QPushButton("Exclude the selected…")
+        self.exclude_selected_button.setToolTip(
+            "Click a study, or several with Ctrl or Shift. Anything extracted from "
+            "them leaves the synthesis, and comes back if you include them again.")
+        self.exclude_selected_button.clicked.connect(self._exclude_selected)
+        row.addWidget(self.exclude_selected_button)
+        self.exclude_list_button = QPushButton("Exclude from an Excel list…")
+        self.exclude_list_button.setToolTip(
+            "A sheet with the columns ID, Code and Reason, one study a row.")
+        self.exclude_list_button.clicked.connect(self._exclude_from_list)
+        row.addWidget(self.exclude_list_button)
+        layout.addLayout(row)
 
         layout.addWidget(section_label("Excluded at full text, with reasons"))
         self.exclusion_table = SimpleTable(["Code", "Criterion", "Reports"])
@@ -213,7 +230,8 @@ class FullTextPage(StagePage):
             use_cache=settings.use_cache,
         )
         return EligibilityEngine(
-            self.project, client, EligibilitySettings(budget_usd=settings.budget_usd)
+            self.project, client, EligibilitySettings(
+                budget_usd=settings.budget_usd, trim=settings.save_tokens)
         )
 
     def _busy(self, busy: bool) -> None:
@@ -495,6 +513,60 @@ class FullTextPage(StagePage):
             if answer == QMessageBox.StandardButton.Yes:
                 engine.reopen_for_new_codes()
         self.status_message.emit(f"Added {', '.join(added)} to the exclusion codes.")
+        self.refresh()
+        self.data_changed.emit()
+
+    def _exclude_selected(self) -> None:
+        if self.project is None:
+            return
+        rows = sorted({i.row() for i in self.included_table.selectedIndexes()})
+        ids = [int(self.included_table.item(r, 0).text().lstrip("#")) for r in rows]
+        if not ids:
+            QMessageBox.information(self, "Nothing selected",
+                                    "Click the studies to exclude in the table first.")
+            return
+        codes = {f"{c['code']}  {c['label']}": c["code"]
+                 for c in self.project.exclusion_codes()}
+        choice, ok = QInputDialog.getItem(
+            self, "Exclude", f"Exclude {len(ids)} study(ies) under which code?",
+            list(codes), 0, False)
+        if not ok:
+            return
+        reason, ok = QInputDialog.getText(
+            self, "Exclude", "Why? This is kept with the decision.")
+        if ok:
+            self._exclude([(i, codes[choice], reason.strip()) for i in ids])
+
+    def _exclude_from_list(self) -> None:
+        if self.project is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Exclude from an Excel list", "", "Excel files (*.xlsx)")
+        if not path:
+            return
+        try:
+            items = read_exclusion_list(path, self._engine().included_records())
+        except (EligibilityError, OSError) as exc:
+            QMessageBox.warning(self, "Cannot use this list", str(exc))
+            return
+        self._exclude(items)
+
+    def _exclude(self, items: list[tuple[int, str, str]]) -> None:
+        tally = ", ".join(f"{code} {n}" for code, n in sorted(
+            Counter(code for _, code, _ in items).items()))
+        answer = QMessageBox.question(
+            self, "Exclude these studies?",
+            f"{len(items)} included study(ies) will be excluded ({tally}). This is "
+            "recorded as your decision.\n\nAnything extracted from them leaves the "
+            "synthesis, and comes back if you include them again.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            n = self._engine().exclude_many(items)
+        except EligibilityError as exc:
+            QMessageBox.warning(self, "Nothing was excluded", str(exc))
+            return
+        self.status_message.emit(f"{n} study(ies) excluded.")
         self.refresh()
         self.data_changed.emit()
 

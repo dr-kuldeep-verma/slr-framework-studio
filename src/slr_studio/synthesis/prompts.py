@@ -331,16 +331,18 @@ def contradiction_user(
         lines = []
         for row in rows:
             bits = [
+                f"dataset {row['dataset']}" if row.get("dataset") else "",
+                f"tested: {row['tested'][:160]}" if row.get("tested") else "",
                 str(row.get("country") or "country not stated"),
                 str(row.get("design_family") or "design unclear"),
                 f"n = {row['sample_size']}" if row.get("sample_size") else "",
-                f"measured as: {row['measured_as']}" if row.get("measured_as") else "",
                 f"appraisal concern: {row['appraisal_concern']}"
                 if row.get("appraisal_concern")
                 else "",
             ]
             lines.append("- " + "; ".join(b for b in bits if b))
-        return f"{heading} ({len(rows)}):\n" + "\n".join(lines)
+        n = len({row.get("dataset") or i for i, row in enumerate(rows)})
+        return f"{heading} ({n}):\n" + "\n".join(dict.fromkeys(lines))
 
     return (
         f"The link: {predictor} → {outcome}\n\n"
@@ -349,5 +351,7 @@ def contradiction_user(
         + side(negative, "Datasets finding a NEGATIVE relationship")
         + "\n\n"
         + side(null, "Datasets finding NO relationship")
-        + "\n\nWhy do they disagree?"
+        + "\n\nA dataset listed on more than one side has several tests that "
+        "disagree. Look first at what was tested: the labels are the studies' "
+        "own. Why do they disagree?"
     )

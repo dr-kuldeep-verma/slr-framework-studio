@@ -1,6 +1,6 @@
 """What the reviewer should do next, worked out from the review itself.
 
-A review has eleven stages and, inside them, more than thirty actions that
+A review has twelve stages and, inside them, more than thirty actions that
 must happen in order. A new user stalls between them: "the pilot compares
 your own judgements with the AI's", but where are the records to judge?
 This module reads the project's state and returns the one next step, the
@@ -301,7 +301,9 @@ def next_step(project) -> NextStep:
         return NextStep(
             "Extract",
             "Extract the included studies",
-            steps=["Press Extract from included reports and accept the estimate."],
+            steps=["Press Extract from included reports and accept the estimate.",
+                   "If the papers were extracted outside the app, press Import an "
+                   "extraction… and choose the file instead."],
             progress=f"{ex.get('n_extracted') or 0} of {included} extracted",
         )
     if int(ex.get("n_awaiting_review") or 0) and not synthesis_started:
@@ -375,7 +377,18 @@ def next_step(project) -> NextStep:
         )
     exports = project.root / "exports"
     made = [p for p in exports.glob("*") if p.is_file()] if exports.exists() else []
-    if not any(p.suffix in {".docx", ".xlsx"} for p in made):
+    exported = any(p.suffix in {".docx", ".xlsx"} for p in made)
+    if not exported and not _one(db, "SELECT COUNT(*) FROM manuscript_section"):
+        return NextStep(
+            "Write", "Draft the paper",
+            "The evidence is graded, so there is something to write from.",
+            ["Press Write the sections still missing and accept the estimate.",
+             "Read each section, fix what is marked to check, and rewrite it in "
+             "your own words. Save my changes keeps your version.",
+             "Press Save the paper as a Word file.",
+             "If you are writing the paper elsewhere, go straight to Export."],
+        )
+    if not exported:
         return NextStep(
             "Export", "Export the review",
             steps=["Press Export everything: PRISMA diagram, tables, methods "

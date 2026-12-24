@@ -29,6 +29,7 @@ from .base import (
     TEMPERATURE_NOT_SENT,
     AIError,
     BudgetExceeded,
+    ConnectionLostError,
     Provider,
     ProviderError,
     RateLimitError,
@@ -237,17 +238,30 @@ class AIClient:
             attempts=attempts,
         )
 
-    def _call_with_retries(self, system: str, user: str, schema: type[T], max_tokens: int):
-        last_error: Exception | None = None
-        prompt = user
-        for attempt in range(1, self.max_retries + 1):
+    def _complete_when_online(self, system: str, prompt: str, max_tokens: int):
+        """One call, waiting out a short loss of the network.
+
+        A run of hours should not end because the Wi-Fi dropped for a minute.
+        """
+        for wait in (10, 20, 30, 60, 60, None):
             try:
-                response = self.provider.complete(
+                return self.provider.complete(
                     system=system,
                     user=prompt,
                     max_tokens=max_tokens,
                     temperature=self.temperature,
                 )
+            except ConnectionLostError:
+                if wait is None:
+                    raise
+                self._sleep(float(wait))
+
+    def _call_with_retries(self, system: str, user: str, schema: type[T], max_tokens: int):
+        last_error: Exception | None = None
+        prompt = user
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                response = self._complete_when_online(system, prompt, max_tokens)
                 try:
                     value = self._validate(response.text, schema)
                 except ResponseFormatError as exc:

@@ -23,7 +23,12 @@ from .schemas import (
 )
 from .second_coder import SecondCoder, CoderComparison
 
+from .importer import import_extraction, plan_import, read_extraction_file
+
 __all__ = [
+    "import_extraction",
+    "plan_import",
+    "read_extraction_file",
     "ExtractionEngine",
     "ExtractionSettings",
     "ExtractionOutcome",

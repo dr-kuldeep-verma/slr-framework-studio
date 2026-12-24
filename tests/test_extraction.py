@@ -288,7 +288,7 @@ class TestExtracting:
         row = project.db.query_one(
             "SELECT * FROM extraction_run WHERE id = ?", (outcome.run_id,)
         )
-        assert row["model"] and row["prompt_version"] == "extract-1.0"
+        assert row["model"] and row["prompt_version"] == "extract-1.1"
         assert row["protocol_version"] == project.protocol.current().id
         assert row["status"] == "finished"
 

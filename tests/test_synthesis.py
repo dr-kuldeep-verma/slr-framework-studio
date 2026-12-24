@@ -940,6 +940,30 @@ class TestContradictions:
         supporting = json.loads(row["supporting"])
         assert supporting["positive"] == 4 and supporting["negative"] == 3
 
+    def test_grading_again_keeps_the_links_and_what_points_at_them(self, graded):
+        corpus, engine, _ = graded
+        engine.explain_contradictions(actor="human:test")
+        before = {r["link_key"]: r["id"] for r in corpus.db.query("SELECT * FROM graded_link")}
+        first = min(before.values())
+        engine.override_grade(first, "asserted", reason="weak measures", actor="human:ana")
+        engine.grade(actor="human:test")
+        after = {r["link_key"]: r["id"] for r in corpus.db.query("SELECT * FROM graded_link")}
+        assert after == before
+        kept = corpus.db.query_one("SELECT * FROM graded_link WHERE id = ?", (first,))
+        assert kept["grade"] == "asserted" and kept["grade_overridden"]
+        assert corpus.db.scalar("SELECT COUNT(*) FROM contradiction") == 1
+
+    def test_running_it_twice_does_not_list_a_link_twice(self, graded):
+        corpus, engine, _ = graded
+        engine.explain_contradictions(actor="human:test")
+        engine.explain_contradictions(actor="human:test")
+        rows = corpus.db.query("SELECT * FROM contradiction")
+        assert len(rows) == 1
+        engine.decide_contradiction(rows[0]["id"], accepted=False, actor="human:ana")
+        assert engine.explain_contradictions(actor="human:test").counts["n_explained"] == 0
+        kept = corpus.db.query_one("SELECT * FROM contradiction")
+        assert kept["status"] == "rejected"
+
     def test_a_suggestion_is_proposed_not_applied(self, graded):
         corpus, engine, _ = graded
         engine.explain_contradictions(actor="human:test")

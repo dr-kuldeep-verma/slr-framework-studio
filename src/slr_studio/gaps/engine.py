@@ -19,10 +19,12 @@ rather than catching it and storing a bare claim.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Sequence
 
+from ..ai.base import RateLimitError, ResponseFormatError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from .detect import (
@@ -618,6 +620,36 @@ class GapEngine:
             )
         }
 
+    @staticmethod
+    def _standing(candidate: GapCandidate, corpus: Corpus) -> float:
+        """How much of the evidence the gap's own constructs carry, 0 to 1.
+
+        A pair nobody tested matters when its first half is often studied as a
+        cause and its second often as an effect, and hardly at all when
+        neither ever plays that part. Without this every untested pair scores
+        the same and the register opens in the order of the codebook.
+        """
+        cause: Counter[str] = Counter()
+        effect: Counter[str] = Counter()
+        for link in corpus.links:
+            cause[link.predictor] += link.n_datasets
+            effect[link.outcome] += link.n_datasets
+        both = cause + effect
+
+        def share(counter: Counter[str], name: Any) -> float:
+            top = max(counter.values(), default=0)
+            return counter.get(str(name), 0) / top if top else 0.0
+
+        counts = candidate.counts
+        if counts.get("predictor") and counts.get("outcome"):
+            return (
+                share(cause, counts["predictor"]) * share(effect, counts["outcome"])
+            ) ** 0.5
+        for key in ("construct", "row"):
+            if counts.get(key):
+                return share(both, counts[key])
+        return 0.0
+
     def _score(
         self, candidate: GapCandidate, corpus: Corpus, author_themes: set[str]
     ) -> Scores:
@@ -635,10 +667,15 @@ class GapEngine:
             for key, value in candidate.counts.items()
             if key in ("predictor", "outcome", "construct", "design", "attribute")
         )
+        # What the framework rests on, and what the evidence is about, count
+        # alike. Before there are propositions only the second is known.
+        centrality = self._standing(candidate, corpus)
+        if corpus.propositions:
+            centrality = (centrality + depends / len(corpus.propositions)) / 2
         return score(
             candidate,
-            n_propositions=depends,
-            n_propositions_total=len(corpus.propositions),
+            n_propositions=centrality,
+            n_propositions_total=1,
             in_author_gaps=mentioned,
             weights=self.settings.weights,
         )
@@ -857,6 +894,17 @@ class GapEngine:
 
     # -- from gap to study ------------------------------------------------------
 
+    def _study_prompts(self, gaps: list[dict[str, Any]]) -> list[tuple[str, str]]:
+        from .prompts import study_system, study_user
+
+        propositions = [
+            dict(row)
+            for row in self.db.query(
+                "SELECT * FROM v_propositions WHERE status <> 'rejected'"
+            )
+        ]
+        return [(study_system(propositions), study_user(gap)) for gap in gaps]
+
     def draft_studies(
         self, *, actor: str | None = None, top: int = 5
     ) -> StepOutcome:
@@ -869,33 +917,32 @@ class GapEngine:
                 "first."
             )
         outcome = StepOutcome(step="studies")
-        propositions = [
-            dict(row)
-            for row in self.db.query(
-                "SELECT * FROM v_propositions WHERE status <> 'rejected'"
-            )
-        ]
         baseline = (self.client.n_calls, self.client.n_cached, self.client.spent_usd)
 
-        from .prompts import study_system, study_user
         from .schemas import StudyDraft
 
         n_drafted = 0
-        for gap in ranked[:top]:
+        for gap, (system, user) in zip(ranked[:top], self._study_prompts(ranked[:top])):
             try:
                 result = self.client.ask(
                     "gaps:study",
-                    system=study_system(propositions),
-                    user=study_user(gap),
+                    system=system,
+                    user=user,
                     schema=StudyDraft,
                     entity="gap_register",
                     entity_id=gap["id"],
                     max_tokens=self.settings.max_tokens,
                 )
-            except BudgetExceeded as exc:
+            except (BudgetExceeded, RateLimitError) as exc:
                 outcome.status = "paused"
                 outcome.messages.append(str(exc))
                 break
+            except ResponseFormatError:
+                outcome.messages.append(
+                    "No usable study design came back for one gap. Run this step "
+                    "again to retry it."
+                )
+                continue
             draft = result.value
             self.db.execute(
                 "UPDATE gap_register SET suggested_question = ?, "
@@ -958,9 +1005,14 @@ class GapEngine:
         return written
 
     def estimate(self, step: str) -> CostEstimate:
+        """What the step would cost, from the prompts it would really send."""
         if step == "studies":
-            return self.client.estimate(5, self.settings.max_tokens)
-        return self.client.estimate(0, 0)
+            from .schemas import StudyDraft
+
+            return self.client.estimate(
+                self._study_prompts(self.ranked()[:5]),
+                schema=StudyDraft, expected_completion_tokens=500)
+        return self.client.estimate([])
 
 
 def _names(payload: str | None) -> list[str]:

@@ -36,6 +36,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Iterable, Sequence
 
+from ..ai.base import RateLimitError, ResponseFormatError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from ..importers.normalise import normalise_title
@@ -75,6 +76,16 @@ StopFn = Callable[[], bool]
 #: literature review agreeing with the studies it reviewed is not independent
 #: evidence, it is the same evidence counted twice.
 NON_VOTING_FAMILIES = ("review", "conceptual")
+
+
+#: Words that begin like a reversal and are not one. Without this, "source
+#: disclosure" or "understanding" had their finding's sign turned round.
+_NOT_REVERSALS = re.compile(
+    r"\b(?:dis(?:clos|count|cours|cuss|cover|play|tan[ct]|tinct|tribut|trict|crim|cret|crep|"
+    r"posi|posab|cern|cipl|semin|ease|aster|sert|sect|patch)\w*"
+    r"|un(?:derst|derl|dert|derg|i(?:que|t|ver|on|form|fi|later))\w*"
+    r"|under\b|until\b|unless\b"
+    r"|mis(?:sion|sing)\w*|anti(?:cipat|qu)\w*|nonverbal\w*)")
 
 
 def _flip(direction: str) -> str:
@@ -871,7 +882,7 @@ class SynthesisEngine:
                     entity_id=run_id,
                     max_tokens=self.settings.max_tokens,
                 )
-            except BudgetExceeded as exc:
+            except (BudgetExceeded, RateLimitError) as exc:
                 outcome.status = "paused"
                 outcome.messages.append(str(exc))
                 break
@@ -1051,7 +1062,7 @@ class SynthesisEngine:
                     f"Construct {construct_id} is not in the approved codebook."
                 )
             self.db.execute(
-                "UPDATE label_mapping SET construct_id = ?, status = 'overridden', "
+                "UPDATE label_mapping SET construct_id = ?, reversed = NULL, status = 'overridden', "
                 "overridden_from = ?, override_reason = ?, decided_by = ?, "
                 "decided_at = ?, contestable = 0 WHERE id = ?",
                 (construct_id, before["construct_id"], reason, actor, now, mapping_id),
@@ -1300,8 +1311,11 @@ class SynthesisEngine:
         orientation of "higher distrust" does not. Every flip is recorded
         with this reasoning attached, so a reviewer can see and undo it.
         """
-        orientation = (mapping["orientation"] or "").casefold()
-        text = (label or "").casefold()
+        stated = mapping["reversed"] if "reversed" in mapping.keys() else None
+        if stated is not None:
+            return bool(stated)
+        orientation = _NOT_REVERSALS.sub(" ", (mapping["orientation"] or "").casefold())
+        text = _NOT_REVERSALS.sub(" ", (label or "").casefold())
         construct = (mapping["construct_name"] or "").casefold()
         for marker in cls._REVERSE_MARKERS:
             if marker.endswith(" "):
@@ -1384,7 +1398,7 @@ class SynthesisEngine:
                 if score >= self.settings.linkage_threshold:
                     candidates.append((a, b, score, signals))
 
-        n_asked = n_proposed = 0
+        n_asked = n_proposed = n_unusable = 0
         for a, b, score, signals in candidates:
             judgement = None
             try:
@@ -1399,17 +1413,24 @@ class SynthesisEngine:
                 )
                 judgement = result.value
                 n_asked += 1
-            except BudgetExceeded as exc:
+            except (BudgetExceeded, RateLimitError) as exc:
                 outcome.status = "paused"
                 outcome.messages.append(str(exc))
                 break
+            except ResponseFormatError:
+                # One unusable answer must not end the run. The pair is judged
+                # on what is stored, and put to the reviewer if it scores high.
+                n_unusable += 1
 
             combined = (score + judgement.confidence) / 2 if judgement else score
             if judgement and judgement.same_dataset == "no":
                 continue
             if combined < self.settings.linkage_propose_above:
                 continue
-            reason = judgement.reason if judgement else "matched on stored fields"
+            reason = (
+                (judgement.reason or "the model gave no reason") if judgement
+                else "matched on stored fields"
+            )
             if judgement:
                 signals = {**signals, "model": judgement.shared_signals}
             self.db.execute(
@@ -1434,6 +1455,11 @@ class SynthesisEngine:
             "n_asked": n_asked,
             "n_proposed": n_proposed,
         }
+        if n_unusable:
+            outcome.messages.append(
+                f"The model's answer could not be used for {n_unusable} pair(s); "
+                "those were judged on their stored details alone."
+            )
         outcome.messages.append(
             f"{n_proposed} possible shared dataset(s) found among "
             f"{len(studies)} reports. Confirm or reject each one; reports "
@@ -1586,6 +1612,7 @@ class SynthesisEngine:
                 "       h.predictor_construct, h.outcome_construct, "
                 "       p.name AS predictor_name, o.name AS outcome_name, "
                 "       rel.evidence_basis, rel.significance, "
+                "       rel.predictor_label, rel.outcome_label, "
                 "       ex.design_family, ex.country, ex.appraisal_concern, "
                 "       ex.sample_size "
                 "FROM harmonised_relationship h "
@@ -1681,7 +1708,18 @@ class SynthesisEngine:
         by_grade: dict[str, int] = {}
         with self.db.transaction():
             self.db.execute("DELETE FROM link_vote")
-            self.db.execute("DELETE FROM graded_link")
+            # A link keeps its id when it is graded again: explanations,
+            # propositions and figures all point at it.
+            earlier = {
+                r["link_key"]: dict(r)
+                for r in self.db.query("SELECT * FROM graded_link ORDER BY id")
+            }
+            current = {link_key(names[p], names[o]) for p, o in votes}
+            outcome.messages.extend(
+                self._drop_links([r for k, r in earlier.items() if k not in current])
+            )
+            # The checks were run on the grades being replaced.
+            self.db.execute("DELETE FROM sensitivity_result")
             for (predictor, outcome_id), link_votes in sorted(votes.items()):
                 key = link_key(names[predictor], names[outcome_id])
                 for vote in link_votes:
@@ -1707,7 +1745,9 @@ class SynthesisEngine:
                     )
                 graded = grade_link(link_votes, self.settings.grading)
                 by_grade[graded.grade] = by_grade.get(graded.grade, 0) + 1
-                self._store_graded(run_id, key, predictor, outcome_id, graded)
+                self._store_graded(
+                    run_id, key, predictor, outcome_id, graded, earlier.get(key)
+                )
 
         outcome.counts = {"n_links": len(votes), **{f"n_{k}": v for k, v in by_grade.items()}}
         note = self.settings.grading.unreachable_note()
@@ -1715,9 +1755,11 @@ class SynthesisEngine:
             outcome.messages.append(note)
         if self._conflicts:
             outcome.messages.append(
-                f"{len(self._conflicts)} dataset(s) have reports that "
-                "disagree with each other about the same link. Each votes "
-                "once, and the conflict is marked."
+                f"In {len(self._conflicts)} case(s) one dataset gives more "
+                "than one result for the same link (for example significant "
+                "for one group and not for another). The dataset still votes "
+                "once: with its direction if every directional result agrees, "
+                "as mixed if not. Each case is marked."
             )
         outcome.messages.append(
             f"{len(votes)} link(s) graded: "
@@ -1733,37 +1775,71 @@ class SynthesisEngine:
         predictor: int,
         outcome_id: int,
         graded: GradedLink,
+        earlier: dict[str, Any] | None = None,
     ) -> int:
-        return self.db.insert(
-            "graded_link",
-            {
-                "run_id": run_id,
-                "link_key": key,
-                "predictor_construct": predictor,
-                "outcome_construct": outcome_id,
-                "direction": graded.direction,
-                "grade": graded.grade,
-                "grade_reason": graded.grade_reason,
-                "rule_applied": graded.rule_applied,
-                "n_datasets": graded.n_datasets,
-                "n_reports": graded.n_reports,
-                "n_agree": graded.n_agree,
-                "n_oppose": graded.n_oppose,
-                "n_null": graded.n_null,
-                "n_unclear": graded.n_unclear,
-                "n_countries": graded.n_countries,
-                "countries": json.dumps(graded.countries),
-                "proportion": graded.interval.proportion,
-                "ci_low": graded.interval.low,
-                "ci_high": graded.interval.high,
-                "ci_level": graded.interval.level,
-                "sign_p": graded.sign.p_value,
-                "sign_significant": int(graded.sign.significant),
-                "evidence_bases": json.dumps(graded.evidence_bases),
-                "design_families": json.dumps(graded.design_families),
-                "created_at": utc_now(),
-            },
+        values = {
+            "run_id": run_id,
+            "link_key": key,
+            "predictor_construct": predictor,
+            "outcome_construct": outcome_id,
+            "direction": graded.direction,
+            "grade": graded.grade,
+            "grade_reason": graded.grade_reason,
+            "rule_applied": graded.rule_applied,
+            "n_datasets": graded.n_datasets,
+            "n_reports": graded.n_reports,
+            "n_agree": graded.n_agree,
+            "n_oppose": graded.n_oppose,
+            "n_null": graded.n_null,
+            "n_unclear": graded.n_unclear,
+            "n_countries": graded.n_countries,
+            "countries": json.dumps(graded.countries),
+            "proportion": graded.interval.proportion,
+            "ci_low": graded.interval.low,
+            "ci_high": graded.interval.high,
+            "ci_level": graded.interval.level,
+            "sign_p": graded.sign.p_value,
+            "sign_significant": int(graded.sign.significant),
+            "evidence_bases": json.dumps(graded.evidence_bases),
+            "design_families": json.dumps(graded.design_families),
+            "created_at": utc_now(),
+        }
+        if earlier is None:
+            return self.db.insert("graded_link", values)
+        if earlier["grade_overridden"]:
+            # The reviewer's grade stands; what the rules now say sits beside it.
+            values["original_grade"] = values["grade"]
+            values["grade"] = earlier["grade"]
+        self.db.execute(
+            f"UPDATE graded_link SET {', '.join(f'{c} = :{c}' for c in values)} "
+            "WHERE id = :id",
+            {**values, "id": earlier["id"]},
         )
+        return earlier["id"]
+
+    def _drop_links(self, links: list[dict[str, Any]]) -> list[str]:
+        """Remove links no dataset supports any more, and what rests on them."""
+        if not links:
+            return []
+        n_cited = 0
+        for link in links:
+            n_cited += self.db.scalar(
+                "SELECT COUNT(*) FROM proposition_link WHERE graded_link_id = ?",
+                (link["id"],),
+            ) or 0
+            for table in ("proposition_link", "framework_element", "contradiction"):
+                self.db.execute(
+                    f"DELETE FROM {table} WHERE graded_link_id = ?", (link["id"],)
+                )
+            self.db.execute("DELETE FROM graded_link WHERE id = ?", (link["id"],))
+        message = (
+            f"{len(links)} link(s) no longer have a dataset behind them and were removed."
+        )
+        if n_cited:
+            message += (
+                f" Propositions cited them {n_cited} time(s): read those propositions again."
+            )
+        return [message]
 
     def graded_inventory(self) -> list[dict[str, Any]]:
         return [dict(r) for r in self.db.query("SELECT * FROM v_graded_inventory")]
@@ -1963,7 +2039,12 @@ class SynthesisEngine:
     # 7b. contradictions
     # =====================================================================
 
-    def explain_contradictions(self, *, actor: str | None = None) -> StepOutcome:
+    def explain_contradictions(
+        self,
+        *,
+        actor: str | None = None,
+        on_progress: ProgressFn | None = None,
+    ) -> StepOutcome:
         """Explain each contested link from the study characteristics."""
         actor = actor or self.audit.actor
         contested = [
@@ -1982,17 +2063,21 @@ class SynthesisEngine:
             outcome.messages.append("No link is contested.")
             return self._finish_run(outcome, baseline, actor)
 
+        decided = {
+            r["link_key"]
+            for r in self.db.query(
+                "SELECT DISTINCT link_key FROM contradiction WHERE status <> 'proposed'"
+            )
+        }
+        contested = [link for link in contested if link["link_key"] not in decided]
         rows = self._vote_rows()
         names = {
             r["id"]: r["name"] for r in self.db.query("SELECT id, name FROM construct")
         }
-        measured = {
-            (r["label_norm"], r["role"]): r["measured_as"]
-            for r in self.db.query("SELECT label_norm, role, measured_as FROM label_mapping")
-        }
-
         n_explained = 0
-        for link in contested:
+        for index, link in enumerate(contested, 1):
+            if on_progress:
+                on_progress(index - 1, len(contested), f"Link {index} of {len(contested)}")
             predictor = names.get(link["predictor_construct"], "?")
             outcome_name = names.get(link["outcome_construct"], "?")
             relevant = [
@@ -2006,16 +2091,19 @@ class SynthesisEngine:
                 if row["direction"] in sides:
                     sides[row["direction"]].append(
                         {
+                            # Which study, and what it called the two things:
+                            # without these the model cannot tell a real
+                            # disagreement from one study split across sides,
+                            # nor see that the studies tested different things.
+                            "dataset": row.get("dataset_id"),
+                            "tested": (
+                                f"{row.get('predictor_label') or ''} -> "
+                                f"{row.get('outcome_label') or ''}"
+                            ),
                             "country": row.get("country"),
                             "design_family": row.get("design_family"),
                             "sample_size": row.get("sample_size"),
                             "appraisal_concern": row.get("appraisal_concern"),
-                            "measured_as": measured.get(
-                                (
-                                    normalise_title(row.get("predictor_name") or ""),
-                                    "predictor",
-                                )
-                            ),
                         }
                     )
             try:
@@ -2034,11 +2122,23 @@ class SynthesisEngine:
                     entity_id=link["id"],
                     max_tokens=900,
                 )
-            except BudgetExceeded as exc:
+            except (BudgetExceeded, RateLimitError) as exc:
                 outcome.status = "paused"
                 outcome.messages.append(str(exc))
                 break
+            except ResponseFormatError as exc:
+                outcome.messages.append(
+                    f"No usable explanation came back for {link['link_key']} "
+                    f"({exc}). Run this step again to retry it."
+                )
+                continue
             explanation: ContradictionExplanation = result.value
+            # A second run replaces what nobody has decided yet. What the
+            # reviewer accepted or rejected stays, and is not asked over.
+            self.db.execute(
+                "DELETE FROM contradiction WHERE link_key = ? AND status = 'proposed'",
+                (link["link_key"],),
+            )
             self.db.execute(
                 "INSERT OR REPLACE INTO contradiction"
                 "(run_id, link_key, graded_link_id, explanation_type, explanation, "

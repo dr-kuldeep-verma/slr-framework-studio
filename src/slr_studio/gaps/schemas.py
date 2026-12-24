@@ -16,11 +16,11 @@ __all__ = ["StudyDraft"]
 class StudyDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    question: str = Field(min_length=10, max_length=400)
-    hypothesis: str = Field(min_length=10, max_length=400)
-    design: str = Field(min_length=3, max_length=400)
+    question: str = Field(min_length=10, max_length=1200)
+    hypothesis: str = Field(min_length=10, max_length=1200)
+    design: str = Field(min_length=3, max_length=1200)
     measures: list[str] = Field(default_factory=list)
-    population: str = Field(min_length=2, max_length=200)
+    population: str = Field(min_length=2, max_length=600)
     setting: str = ""
     #: The proposition the hypothesis tests, as "P3", where one applies.
     proposition: str = ""

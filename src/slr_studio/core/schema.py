@@ -1336,6 +1336,10 @@ CREATE TABLE IF NOT EXISTS label_mapping (
     rationale       TEXT    NOT NULL DEFAULT '',
     confidence      REAL,
 
+    -- 1 when the label names the opposite of its construct, 0 when it does
+    -- not, NULL when nobody has said and the wording has to be judged.
+    reversed        INTEGER,
+
     -- A mapping the model itself is unsure of, or that the rules below catch.
     contestable     INTEGER NOT NULL DEFAULT 0,
     contest_reason  TEXT    NOT NULL DEFAULT '',
@@ -1943,6 +1947,46 @@ CREATE TABLE IF NOT EXISTS framework_definition (
 """
 
 
+#: The manuscript, one row a section. The words are the reviewer's to change;
+#: `source` says who wrote the version that stands.
+MANUSCRIPT_SQL = """
+CREATE TABLE IF NOT EXISTS manuscript_section (
+    key             TEXT    PRIMARY KEY,
+    text            TEXT    NOT NULL DEFAULT '',
+    source          TEXT    NOT NULL DEFAULT 'ai'
+                    CHECK (source IN ('ai','human','record')),
+    problems        TEXT    NOT NULL DEFAULT '[]',
+    ai_call_id      INTEGER REFERENCES ai_call(id),
+    created_at      TEXT    NOT NULL,
+    updated_at      TEXT    NOT NULL
+);
+"""
+
+
+#: What was extracted from a report that is no longer included. It is kept, not
+#: deleted, so including the report again brings it back; it sits outside the
+#: extraction tables so that nothing downstream can count it.
+SET_ASIDE_SQL = """
+CREATE TABLE IF NOT EXISTS set_aside_extraction (
+    record_id       INTEGER PRIMARY KEY REFERENCES record(id),
+    rows            TEXT    NOT NULL,
+    created_at      TEXT    NOT NULL
+);
+"""
+
+
+def migrate_to_v13(connection) -> None:
+    connection.executescript(SET_ASIDE_SQL)
+
+
+def migrate_to_v12(connection) -> None:
+    """The manuscript table, and whether a mapped label runs backwards."""
+    connection.executescript(MANUSCRIPT_SQL)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(label_mapping)")}
+    if columns and "reversed" not in columns:
+        connection.execute("ALTER TABLE label_mapping ADD COLUMN reversed INTEGER")
+
+
 def migrate_to_v11(connection) -> None:
     """Reviewer-defined question frameworks, and the a priori theory.
 
@@ -2024,7 +2068,7 @@ def migrate_to_v10(connection) -> None:
 
 SCHEMA_SQL = (
     BASE_SQL + FRAMEWORK_DEFINITION_SQL + SCREENING_SQL + FULLTEXT_SQL + EXTRACTION_SQL + GAP_SQL
-    + SYNTHESIS_SQL + FRAMEWORK_SQL + GAP_RUN_SQL
+    + SYNTHESIS_SQL + FRAMEWORK_SQL + GAP_RUN_SQL + MANUSCRIPT_SQL + SET_ASIDE_SQL
 )
 
 #: Applied in order to a project written by an older build. The key is the
@@ -2042,4 +2086,6 @@ MIGRATIONS: dict[int, "str | Callable[[Any], None]"] = {
     9: migrate_to_v9,
     10: migrate_to_v10,
     11: migrate_to_v11,
+    12: migrate_to_v12,
+    13: migrate_to_v13,
 }

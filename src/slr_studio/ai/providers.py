@@ -16,6 +16,7 @@ from typing import Any
 
 from .base import (
     AuthenticationError,
+    ConnectionLostError,
     LLMResponse,
     Provider,
     ProviderError,
@@ -48,7 +49,7 @@ def _post(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: f
     except httpx.TimeoutException as exc:
         raise ProviderError(f"The request timed out after {timeout:.0f}s.") from exc
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Could not reach the model: {exc}") from exc
+        raise ConnectionLostError(f"Could not reach the model: {exc}") from exc
 
     if response.status_code in (401, 403):
         raise AuthenticationError(

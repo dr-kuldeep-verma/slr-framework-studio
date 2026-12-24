@@ -13,6 +13,7 @@ from .synthesise_page import SynthesisePage
 from .project_page import ProjectPage
 from .retrieve_page import RetrievePage
 from .screen_page import ScreenPage
+from .write_page import WritePage
 
 __all__ = [
     "StagePage",
@@ -28,4 +29,5 @@ __all__ = [
     "FrameworkPage",
     "GapFinderPage",
     "SynthesisePage",
+    "WritePage",
 ]

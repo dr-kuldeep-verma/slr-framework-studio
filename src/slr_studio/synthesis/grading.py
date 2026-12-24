@@ -33,6 +33,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Sequence
 
+from ..core.countries import countries_in
 from .stats import Interval, SignTest, sign_test, wilson_interval
 
 __all__ = [
@@ -273,7 +274,9 @@ def grade_link(
     n_null = sum(1 for v in votes if v.direction == "none")
     n_unclear = sum(1 for v in votes if v.direction in ("mixed", "unclear"))
 
-    countries = sorted({v.country.strip() for v in votes if v.country.strip()})
+    # Named countries, not strings: "China" and "China (mainland)" are one, and
+    # "not reported" is none.
+    countries = sorted({c for v in votes for c in countries_in(v.country)})
 
     # Nulls count in the denominator; 'unclear' does not, because a report
     # that could not say what it found is not a vote either way.

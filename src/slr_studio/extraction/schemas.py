@@ -26,6 +26,7 @@ __all__ = [
     "Relationship",
     "ExtractionAnswer",
     "DirectionCheck",
+    "DirectionChecks",
     "Theory",
     "DESIGN_FAMILIES",
     "APPRAISAL_INSTRUMENTS",
@@ -351,3 +352,15 @@ class DirectionCheck(BaseModel):
     @classmethod
     def _as_text(cls, value: object) -> str:
         return "" if value is None else str(value).strip()
+
+
+class NumberedDirection(DirectionCheck):
+    item: int = Field(description="The number of the statement this answers")
+
+
+class DirectionChecks(BaseModel):
+    """The verification pass for several quotations at once."""
+
+    checks: list[NumberedDirection] = Field(default_factory=list)
+
+    model_config = {"extra": "ignore"}

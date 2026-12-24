@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Sequence
 from xml.sax.saxutils import escape
 
+from .detect import context_categories, context_values
+
 __all__ = [
     "Cell", "Grid", "build_grid", "write_excel", "write_pdf", "write_png",
     "write_svg",
@@ -99,25 +101,28 @@ def build_grid(
             )
             grade_by_record.setdefault(record_id, set()).add(link.grade)
 
-    columns = sorted(
-        {(getattr(d, dimension, "") or "not reported") for d in datasets}
-    )
+    columns = context_categories(dimension, datasets) or ["not reported"]
     rows = list(constructs)
     grid = Grid(
         dimension=dimension, rows=rows, columns=columns, searched_to=searched_to
     )
 
+    # Read each dataset once: the map is redrawn after every step, and rows by
+    # columns by datasets runs to a hundred thousand looks at the same field.
+    seen = [
+        (
+            d,
+            set(context_values(d, dimension)),
+            {c for r in d.record_ids for c in constructs_by_record.get(r, ())},
+        )
+        for d in datasets
+    ]
     order = [grade for grade, _ in _GRADE_COLOURS]
     for row in rows:
         for column in columns:
             members = [
-                d
-                for d in datasets
-                if (getattr(d, dimension, "") or "not reported") == column
-                and any(
-                    row in constructs_by_record.get(record_id, set())
-                    for record_id in d.record_ids
-                )
+                d for d, values, measured in seen
+                if column in values and row in measured
             ]
             record_ids = sorted({r for d in members for r in d.record_ids})
             grades = {
