@@ -1975,6 +1975,33 @@ CREATE TABLE IF NOT EXISTS set_aside_extraction (
 """
 
 
+HAND_CHECK_SQL = """
+-- A random sample of extracted findings that a person compares with the
+-- article. `shown` keeps what the person was looking at, so the check still
+-- means something if the finding is corrected afterwards.
+CREATE TABLE IF NOT EXISTS hand_check (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    record_id       INTEGER NOT NULL REFERENCES record(id),
+    relationship_id INTEGER NOT NULL,
+    position        INTEGER NOT NULL,
+    shown           TEXT    NOT NULL,
+    drawn_at        TEXT    NOT NULL,
+    page_seen_at    TEXT,
+    answer          TEXT    NOT NULL DEFAULT ''
+                    CHECK (answer IN ('','correct','wrong_direction',
+                                      'wrong_variables','not_found','cannot_tell')),
+    note            TEXT    NOT NULL DEFAULT '',
+    checked_by      TEXT    NOT NULL DEFAULT '',
+    answered_at     TEXT,
+    UNIQUE (relationship_id)
+);
+"""
+
+
+def migrate_to_v14(connection) -> None:
+    connection.executescript(HAND_CHECK_SQL)
+
+
 def migrate_to_v13(connection) -> None:
     connection.executescript(SET_ASIDE_SQL)
 
@@ -2069,6 +2096,7 @@ def migrate_to_v10(connection) -> None:
 SCHEMA_SQL = (
     BASE_SQL + FRAMEWORK_DEFINITION_SQL + SCREENING_SQL + FULLTEXT_SQL + EXTRACTION_SQL + GAP_SQL
     + SYNTHESIS_SQL + FRAMEWORK_SQL + GAP_RUN_SQL + MANUSCRIPT_SQL + SET_ASIDE_SQL
+    + HAND_CHECK_SQL
 )
 
 #: Applied in order to a project written by an older build. The key is the
@@ -2088,4 +2116,5 @@ MIGRATIONS: dict[int, "str | Callable[[Any], None]"] = {
     11: migrate_to_v11,
     12: migrate_to_v12,
     13: migrate_to_v13,
+    14: migrate_to_v14,
 }

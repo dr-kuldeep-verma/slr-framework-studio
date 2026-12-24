@@ -23,6 +23,7 @@ from .schemas import (
 )
 from .second_coder import SecondCoder, CoderComparison
 
+from .hand_check import ANSWERS, HandCheck, describe_finding
 from .corrections import apply_corrections, plan_corrections, read_correction_file
 from .importer import import_extraction, plan_import, read_extraction_file
 
@@ -30,6 +31,9 @@ __all__ = [
     "apply_corrections",
     "plan_corrections",
     "read_correction_file",
+    "ANSWERS",
+    "HandCheck",
+    "describe_finding",
     "import_extraction",
     "plan_import",
     "read_extraction_file",

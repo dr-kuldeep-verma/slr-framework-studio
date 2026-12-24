@@ -95,6 +95,13 @@ class ExtractPage(StagePage):
         )
         self.corrections_button.clicked.connect(self._import_corrections)
         controls.addWidget(self.corrections_button)
+        self.hand_check_button = QPushButton("Check by hand…")
+        self.hand_check_button.setToolTip(
+            "Draws a random sample of findings and shows each one beside the "
+            "page of the article, so you can report your own error rate."
+        )
+        self.hand_check_button.clicked.connect(self._hand_check)
+        controls.addWidget(self.hand_check_button)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
@@ -486,6 +493,16 @@ class ExtractPage(StagePage):
         self._engine().resolve(item["record_id"], "checked by the reviewer")
         self.status_message.emit(f"Report {item['record_id']} accepted.")
         self.refresh()
+        self.data_changed.emit()
+
+    # -- the check by hand -------------------------------------------------
+
+    def _hand_check(self) -> None:
+        if self.project is None:
+            return
+        from ..hand_check_dialog import HandCheckDialog
+
+        HandCheckDialog(self.project, self).exec()
         self.data_changed.emit()
 
     # -- the second coder --------------------------------------------------
