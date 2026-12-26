@@ -34,7 +34,6 @@ from .pages import (
     ExportPage,
     ExtractPage,
     FrameworkPage,
-    GapFinderPage,
     FullTextPage,
     ImportPage,
     PlaceholderPage,
@@ -265,7 +264,7 @@ class MainWindow(QMainWindow):
         self.pages: list = [
             ProjectPage(), ImportPage(), DedupPage(), ScreenPage(),
             RetrievePage(), FullTextPage(), ExtractPage(), SynthesisePage(),
-            FrameworkPage(), GapFinderPage(), WritePage(), ExportPage(),
+            FrameworkPage(), WritePage(), ExportPage(),
         ]
         for title, summary, stage in _FUTURE_STAGES:
             self.pages.append(PlaceholderPage(title, summary, stage))
@@ -787,8 +786,8 @@ class MainWindow(QMainWindow):
                 self,
                 "Build the demonstration project",
                 "This builds a small review from two sample RIS files and "
-                "three generated PDFs, carried all the way to a gap "
-                "register. It uses a mock model, so it needs no API key and "
+                "three generated PDFs, carried all the way to the "
+                "framework. It uses a mock model, so it needs no API key and "
                 "costs nothing, and it takes a minute or so.\n\n"
                 "Nothing in it is a finding about anything.",
             )
@@ -800,7 +799,7 @@ class MainWindow(QMainWindow):
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            project = build_demo_project(target, gaps=True)
+            project = build_demo_project(target, framework=True)
         except Exception as exc:  # pragma: no cover - surfaced to the user
             QApplication.restoreOverrideCursor()
             QMessageBox.critical(

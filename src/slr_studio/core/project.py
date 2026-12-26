@@ -309,8 +309,8 @@ class Project:
         known = ", ".join(sorted(f["name"] for f in self.frameworks()))
         raise FrameworkError(
             f"{name!r} is not a framework this review has defined, so the "
-            "Gap Finder would have no stages to look for transitions "
-            f"between. Define it with its stages first, or use one of: "
+            "protocol would have no stages to record for it. "
+            f"Define it with its stages first, or use one of: "
             f"{known}."
         )
 

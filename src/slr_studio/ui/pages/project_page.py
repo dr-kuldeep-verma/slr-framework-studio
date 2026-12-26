@@ -314,7 +314,7 @@ class ProjectPage(StagePage):
             )
 
     def _show_framework_stages(self) -> None:
-        """Say what the Gap Finder will look for, under the dropdown."""
+        """Show the stages of the chosen framework, under the dropdown."""
         from ...core.frameworks import format_stages
 
         name = self._current_framework()
@@ -324,14 +324,11 @@ class ProjectPage(StagePage):
         stages = self.project.framework_stages(name)
         if stages:
             self.framework_stages_label.setText(
-                f"Stages: {format_stages(stages)}. The Gap Finder reports "
-                "which transitions between them your graded evidence does "
-                "not cover."
+                f"Stages: {format_stages(stages)}."
             )
         else:
             self.framework_stages_label.setText(
-                "This framework has no stages recorded, so stage-transition "
-                "gaps cannot be computed for it."
+                "This framework has no stages recorded."
             )
 
     def _count_constructs(self) -> None:

@@ -55,7 +55,7 @@ def test_the_demonstration_review_points_on(tmp_path, stages, page):
         assert step.page in (page, "Screen")
     else:
         # A demo carried to the end has nothing left but exporting, or is done.
-        assert step.page in ("Export", "Gap Finder", "Framework", "Synthesise")
+        assert step.page in ("Export", "Write", "Framework", "Synthesise")
     assert step.headline
 
 

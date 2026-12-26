@@ -160,8 +160,7 @@ def validate_definition(
         raise FrameworkError(f"A framework called {clean} is already defined.")
     if len(stages) < 2:
         raise FrameworkError(
-            "A framework needs at least two stages: the Gap Finder reports "
-            "the transitions between them, and one stage has no transition. "
+            "A framework needs at least two stages. "
             "Write them in order, for example: "
             "antecedent → mechanism → outcome"
         )

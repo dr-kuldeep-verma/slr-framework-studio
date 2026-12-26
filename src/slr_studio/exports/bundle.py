@@ -27,11 +27,6 @@ from typing import Any, Callable
 from ..core.db import utc_now
 from .documents import write_synthesis_tables
 from .extraction_matrix import write_extraction_matrix
-from .gap_register import (
-    write_future_research_draft,
-    write_gap_register,
-    write_research_agenda,
-)
 from .graded_inventory import write_graded_inventory
 from .methods import write_audit_log, write_methods_draft
 from .prisma import write_prisma_checklist, write_prisma_diagram
@@ -86,15 +81,6 @@ SECTION_12: tuple[Item, ...] = (
     Item("synthesis_tables", "synthesis-tables.docx",
          "SELECT COUNT(*) FROM graded_link",
          "The same three tables (Word)"),
-    Item("gap_register", "gap-register.xlsx",
-         "SELECT COUNT(*) FROM gap_register",
-         "Gap register (Excel)"),
-    Item("research_agenda", "research-agenda.docx",
-         "SELECT COUNT(*) FROM gap_register WHERE suggested_question <> ''",
-         "Research agenda (Word)"),
-    Item("future_research", "future-research-draft.md",
-         "SELECT COUNT(*) FROM gap_register",
-         "Future Research section (draft)"),
     Item("figures", "figures",
          "SELECT COUNT(*) FROM figure",
          "Figures (SVG, PNG, PPTX and PDF)"),
@@ -164,15 +150,6 @@ def _writers(project, folder: Path) -> dict[str, Callable[[], Any]]:
         "synthesis_tables": lambda: write_synthesis_tables(
             project, folder / "synthesis-tables.docx"
         ),
-        "gap_register": lambda: write_gap_register(
-            project, folder / "gap-register.xlsx"
-        ),
-        "research_agenda": lambda: write_research_agenda(
-            project, folder / "research-agenda.docx"
-        ),
-        "future_research": lambda: write_future_research_draft(
-            project, folder / "future-research-draft.md"
-        ),
         "figures": lambda: _existing_figures(project),
         "methods": lambda: write_methods_draft(
             project, folder / "methods-draft.docx"
@@ -191,7 +168,7 @@ def _manuscript(project, path: Path) -> Path:
 
 
 def _existing_figures(project) -> list[Path]:
-    """The figures the framework and gap stages already drew.
+    """The figures the framework stage already drew.
 
     Not redrawn here: redrawing would re-run a layout the reviewer may have
     already looked at, and the files on disk are what the `figure` table is a

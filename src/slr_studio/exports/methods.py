@@ -252,7 +252,6 @@ def _what_was_run(project) -> dict[str, bool]:
         "codebook": any_rows("construct", "is_residual = 0"),
         "synthesis": any_rows("graded_link"),
         "framework": any_rows("proposition"),
-        "gaps": any_rows("gap_register"),
     }
 
 
@@ -516,21 +515,6 @@ def _paragraphs(project) -> list[tuple[str, str]]:
             "inventory was rejected in full rather than corrected; "
             f"{n_rejected} were rejected on that basis. Evidence maps and an "
             "integrated diagram were drawn from the graded links only."
-        ))
-
-    if ran["gaps"]:
-        n_gaps = db.scalar("SELECT COUNT(*) FROM gap_register") or 0
-        searched_to = (info.get("searched_to") or "").strip()
-        out.append((
-            "Gap analysis",
-            f"{n_gaps} gap(s) were identified from the coded evidence, of "
-            "seven kinds: evidence, theoretical, contradiction, "
-            "methodological, population and context, information, and gaps "
-            "the included authors stated themselves. Each gap carries the "
-            "counts and the studies behind it and is reported as an absence "
-            "within the included corpus"
-            + (f", searched to {searched_to}" if searched_to else "")
-            + ", not as an absence in the literature."
         ))
 
     return out

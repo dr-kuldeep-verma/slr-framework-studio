@@ -11,7 +11,8 @@ decision before it counts, and every decision of either kind is written to an
 append-only log that the Methods section is later generated from.
 
 **Status: complete.** All eight build stages are done, covering Sections 1
-to 14 of the specification. Every stage in the navigator is built; there are
+to 14 of the specification. The Gap Finder (Section 11) was later taken out of
+the application; its code and the `slr gaps` command remain. Every stage in the navigator is built; there are
 no placeholders left. The roadmap modules in Section 15 are a separate
 programme and are not started.
 
@@ -44,8 +45,8 @@ Open the application and choose **Tools → Build demonstration project…**, th
 point it at a new empty folder.
 
 This builds a complete small review from end to end — import, deduplication,
-screening, retrieval, full-text eligibility, extraction, synthesis, framework
-and gap register — in about a minute. It costs nothing, needs no API key and
+screening, retrieval, full-text eligibility, extraction, synthesis and
+framework — in about a minute. It costs nothing, needs no API key and
 reaches the internet not at all: the decisions are made by a mock model that
 follows keyword rules.
 
@@ -65,9 +66,8 @@ different questions:
 - **Framework type** — the shape of your *question*. PICO for effectiveness,
   PCC for a scoping review, SPIDER for qualitative work, CIMO for management
   research, and nine more. If your field uses one that isn't listed, choose
-  *Define a framework of my own…* and give it its stages. The stages are not
-  decoration: the Gap Finder reports which transitions between them your
-  evidence does not cover.
+  *Define a framework of my own…* and give it its stages. Both are
+  written into the protocol.
 - **Framework development** — where the constructs in your final framework
   come from. *Bottom-up* derives them from what the included studies turned
   out to measure. *Top-down* starts from constructs you specify in advance,
@@ -104,12 +104,10 @@ before it has produced what it needs.
 | **Extract** | The authors' own labels for what they measured, with page numbers and quotations, plus a blind direction check and an optional second coder. |
 | **Synthesise** | Approve a construct codebook, map labels onto it, and get vote-counted grades with confidence intervals, sensitivity analyses and a contradiction table. |
 | **Framework** | Themes, propositions with mechanisms and falsifying tests, and an integrated diagram as SVG, PNG, PDF and editable PowerPoint. |
-| **Gap Finder** | Seven kinds of gap built from the coded evidence, each carrying the counts and studies behind it, ranked on four criteria you can reweight. |
 | **Export** | Everything in one action, including the PRISMA diagram, the screening log, the extraction matrix, the Methods draft and the audit log. |
 
 ![Screening, with the agreement statistics and the human queue](docs/screenshots/03-screen.png)
 
-![The gap register — every gap carries its counts](docs/screenshots/08-gap-finder.png)
 
 ### Step 5 — Connect a model
 
@@ -136,8 +134,8 @@ resumed.
 ### What you will need before you start
 
 - Your database exports, as files on disk.
-- The date your searches were last run. Every claim of absence the Gap Finder
-  makes is qualified against it, and it is yours to state — the application
+- The date your searches were last run. The Methods
+  draft and the PRISMA checklist report it, and it is yours to state — the application
   never infers it from when the software happened to run.
 - A model: Ollama (free), a paid ChatGPT plan, or an API key. The
   demonstration needs none of these.
@@ -158,8 +156,7 @@ resumed.
 | Extract | Per-report and per-relationship extraction with the authors' own labels, the experiment rule, a blind direction check, a second coder, and the Excel extraction matrix. |
 | Synthesise | A construct codebook — derived from the extracted labels, or written against the constructs your protocol declares — which you approve before anything is mapped, label mapping by what was measured, one reference orientation per construct with every sign flip logged, shared samples collapsed so a dataset votes once, vote-counted grades with Wilson intervals and an exact sign test, five sensitivity analyses, and a contradiction table. |
 | Framework | Constructs grouped into themes, one evidence map per theme drawn from graded links only, propositions with a mechanism, moderators, boundary conditions and a falsifying test, and an integrated diagram. Each figure is written as SVG, PNG and editable PowerPoint. |
-| Gap Finder | A quick scan that clusters the imported records before the review proper, and a full analysis afterwards building seven kinds of gap from the coded evidence. Every gap carries its counts and studies, is qualified to this corpus and its search date, is ranked on four criteria you can reweight, and can be checked against OpenAlex and Crossref for work that may already close it. |
-| Export | Everything in one action: the PRISMA flow diagram in Word and PDF, a pre-filled PRISMA checklist, the screening log and extraction matrix, RIS files, a REFI-QDA project carrying the codings, the synthesis tables in Excel and Word, the gap register and research agenda, every figure in four formats, a Methods draft with its AI-use statement, and the full audit log with its verification. |
+| Export | Everything in one action: the PRISMA flow diagram in Word and PDF, a pre-filled PRISMA checklist, the screening log and extraction matrix, RIS files, a REFI-QDA project carrying the codings, the synthesis tables in Excel and Word, every figure in four formats, a Methods draft with its AI-use statement, and the full audit log with its verification. |
 
 ## Running it
 
@@ -631,7 +628,10 @@ the failure that would quietly corrupt an analysis. If you need formal
 validation, drop `REFI-QDA.xsd` into `src/slr_studio/exports/schema/` and it is
 used as well.
 
-## What the Gap Finder will and will not say
+## What the gap analysis will and will not say
+
+The gap analysis is not part of the application. It runs from the command line
+only, with `slr gaps` and `slr export-gaps`.
 
 Every claim of absence it makes is an absence *within the included corpus, as
 searched to a date*. The stage will not run at all until the project records

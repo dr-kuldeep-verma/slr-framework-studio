@@ -360,13 +360,7 @@ def next_step(project) -> NextStep:
         if missing:
             return NextStep("Framework", headline, steps=[f"Open the {tab} tab.", how])
 
-    # -- gaps and export --------------------------------------------------------------
-    if not _one(db, "SELECT COUNT(*) FROM gap_run"):
-        return NextStep(
-            "Gap Finder", "Find the research gaps",
-            steps=["Press Find the gaps, then accept or reject each one.",
-                   "Press Export register and agenda."],
-        )
+    # -- export --------------------------------------------------------------
     if sought and accounted < sought:
         return NextStep(
             "Retrieve",

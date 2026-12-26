@@ -3,7 +3,7 @@
 The model writes prose; it does not supply facts. Three rules hold it to that:
 
 * **It is given the review's own records and nothing else**: the PRISMA
-  counts, the graded links, the propositions, the gaps, and what each cited
+  counts, the graded links, the propositions, and what each cited
   study found. Method, AI-use statement and reference list are not drafted
   at all. They are generated from the database.
 * **Studies are cited by record number.** The number is turned into author
@@ -75,9 +75,11 @@ SECTIONS: tuple[Section, ...] = (
     Section("discussion", "Discussion", 900, ("links", "propositions", "studies"),
             "Two subsections: '### Theoretical implications' and '### Practical "
             "implications'. Argue only what the evidence supports."),
-    Section("agenda", "Research agenda", 400, ("gaps", "links"),
-            "The most important gaps and the study each one calls for. Say these are "
-            "absences within the included studies, not in all literature."),
+    Section("agenda", "Research agenda", 400, ("links", "profile", "propositions"),
+            "What this evidence leaves open and the study each point calls for: contested "
+            "links, links with few datasets, propositions still to be tested, and designs or "
+            "settings the profile shows are rare. Say these are absences within the included "
+            "studies, not in all literature."),
     Section("limitations", "Limitations", 250, ("counts", "profile"),
             "The limits of this review: its sources, its use of AI, reports not "
             "retrieved, vote counting, and the quality of the included studies."),
@@ -208,15 +210,6 @@ class ManuscriptEngine:
                     f"- P{n}: {r['statement']} Mechanism: {_one_line(r['mechanism'], 200)} "
                     f"Boundary: {_one_line(r['boundary_conditions'], 160)}"
                     for n, r in enumerate(rows, start=1)))
-        if "gaps" in needs:
-            rows = self.db.query(
-                "SELECT statement, suggested_question FROM gap_register "
-                "ORDER BY priority IS NULL, priority DESC, id LIMIT 14")
-            if rows:
-                blocks.append("GAPS WITHIN THE INCLUDED STUDIES\n" + "\n".join(
-                    f"- {r['statement']}" + (f" Suggested study: {r['suggested_question']}"
-                                             if r["suggested_question"] else "")
-                    for r in rows))
         if "studies" in needs:
             lines = []
             for record_id in cited[:MAX_STUDIES]:
@@ -308,7 +301,7 @@ class ManuscriptEngine:
         if not self.ready():
             raise WritingError(
                 "There is no graded evidence to write about yet. Finish Synthesise first; "
-                "Framework and Gap Finder make the paper better but can come later.")
+                "Framework makes the paper better but can come later.")
 
     def write(
         self,

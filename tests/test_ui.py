@@ -66,9 +66,8 @@ class TestWindow:
 
         A word-wrapped QLabel reports the height it would need at its
         parent's full width, so inside a narrow centred column the last
-        lines fall outside the widget and are silently never drawn. The
-        Gap Finder's summary is the longest, which is why it is the one
-        that found this.
+        lines fall outside the widget and are silently never drawn. A
+        page with a long summary is where this was first seen.
         """
         from PySide6.QtWidgets import QLabel
 
@@ -76,11 +75,11 @@ class TestWindow:
 
         window.resize(1180, 760)
         window.show()
-        window.nav.setCurrentRow([label for _, label in STAGES].index("Gap Finder"))
+        window.nav.setCurrentRow([label for _, label in STAGES].index("Framework"))
         QApplication.processEvents()
 
         page = window.stack.currentWidget()
-        assert page.title == "Gap Finder"
+        assert page.title == "Framework"
         for label in page.findChildren(QLabel):
             if not label.wordWrap() or not label.text():
                 continue
@@ -119,20 +118,13 @@ class TestWindow:
         page = window.pages[[label for _, label in STAGES].index("Framework")]
         assert page.requires_project() is True
 
-    def test_the_gap_finder_is_a_working_page_not_a_placeholder(self, window):
-        """Build stage 7 replaces the placeholder with the real stage."""
-        from slr_studio import STAGES
-        from slr_studio.ui.pages import GapFinderPage, PlaceholderPage
+    def test_the_gap_finder_is_not_in_the_application(self, window):
+        """Taken out at the reviewer's request; nothing may still point to it."""
+        from slr_studio.assistant import ACTIONS
 
-        page = window.pages[[label for _, label in STAGES].index("Gap Finder")]
-        assert isinstance(page, GapFinderPage)
-        assert not isinstance(page, PlaceholderPage)
-
-    def test_the_gap_finder_needs_a_project_open(self, window):
-        from slr_studio import STAGES
-
-        page = window.pages[[label for _, label in STAGES].index("Gap Finder")]
-        assert page.requires_project() is True
+        labels = [window.nav.item(i).text() for i in range(window.nav.count())]
+        assert "Gap Finder" not in labels
+        assert not any("Gap" in name for name in ACTIONS)
 
     def test_export_is_a_working_page_not_a_placeholder(self, window):
         """Build stage 8 replaces the last placeholder."""

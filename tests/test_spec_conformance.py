@@ -30,7 +30,8 @@ class TestSection1Navigator:
 
         expected = [
             "Project", "Import", "Deduplicate", "Screen", "Retrieve",
-            "Full-text", "Extract", "Synthesise", "Framework", "Gap Finder",
+            "Full-text", "Extract", "Synthesise", "Framework",
+            # The spec's Gap Finder was taken out of the application.
             "Write",  # added after the spec: the draft manuscript
             "Export",
         ]

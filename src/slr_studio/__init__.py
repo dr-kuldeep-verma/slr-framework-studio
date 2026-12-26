@@ -53,7 +53,6 @@ STAGES = (
     ("extract", "Extract"),
     ("synthesise", "Synthesise"),
     ("framework", "Framework"),
-    ("gaps", "Gap Finder"),
     ("write", "Write"),
     ("export", "Export"),
 )

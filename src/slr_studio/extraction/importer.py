@@ -204,7 +204,7 @@ def import_extraction(
         f"g.relationship_id WHERE r.record_id IN ({marks}))", (*ids, *ids))
     if used:
         raise ExtractionError(
-            "The synthesis or the Gap Finder has already counted the present "
+            "The synthesis has already counted the present "
             "extraction of these reports, so it cannot be replaced.")
 
     made = plan.file.made_by

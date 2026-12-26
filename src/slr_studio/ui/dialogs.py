@@ -47,10 +47,8 @@ class FrameworkDialog(QDialog):
     """Define a question framework the application does not know.
 
     The stages are not optional, and the dialog says why rather than just
-    refusing: the Gap Finder reports which transitions between a
-    framework's stages no graded link covers, so a framework with no
-    stages silently produces no gaps of that kind. Asking for them here is
-    the price of letting a reviewer use a framework from their own field.
+    refusing: they are written into the protocol, and they are what makes a
+    framework from the reviewer's own field more than a name.
     """
 
     def __init__(self, project, parent: QWidget | None = None) -> None:
@@ -65,9 +63,7 @@ class FrameworkDialog(QDialog):
         intro = QLabel(
             "A question framework is the shape your question and eligibility "
             "criteria are written in. Give it a name and its stages, in "
-            "order. The Gap Finder reports which transitions between "
-            "consecutive stages your evidence does not cover, so a framework "
-            "without stages would quietly report no gaps of that kind."
+            "order. Both are written into your protocol."
         )
         intro.setWordWrap(True)
         intro.setObjectName("hintLabel")
@@ -115,16 +111,11 @@ class FrameworkDialog(QDialog):
         stages = parse_stages(self.stages_edit.text())
         if len(stages) < 2:
             self.preview.setText(
-                "At least two stages: one stage has no transition, so nothing "
-                "would be looked for."
+                "Write at least two stages, in order."
             )
             return
-        transitions = ", ".join(
-            f"{a} → {b}" for a, b in zip(stages, stages[1:])
-        )
         self.preview.setText(
-            f"{len(stages)} stages: {format_stages(stages)}. The Gap Finder "
-            f"will check these transitions: {transitions}."
+            f"{len(stages)} stages: {format_stages(stages)}."
         )
 
     def _accept(self) -> None:
