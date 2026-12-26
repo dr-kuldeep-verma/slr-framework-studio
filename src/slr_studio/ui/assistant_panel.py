@@ -51,7 +51,7 @@ class AssistantPanel(QDockWidget):
         layout.setContentsMargins(10, 8, 10, 10)
         self.privacy = QLabel()
         self.privacy.setWordWrap(True)
-        self.privacy.setStyleSheet("color: #5b6677;")
+        self.privacy.setStyleSheet("color: #445564;")
         layout.addWidget(self.privacy)
 
         self.scroll = QScrollArea()
@@ -150,7 +150,7 @@ class AssistantPanel(QDockWidget):
         frame = QFrame()
         frame.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         frame.setObjectName("assistantBubble" if who == "assistant" else "reviewerBubble")
-        colour = "#fdecec" if error else ("#eef3ff" if who == "assistant" else "#f3f4f6")
+        colour = "#fbe7ea" if error else ("#e3f0ff" if who == "assistant" else "#f3f6f7")
         frame.setStyleSheet(
             f"QFrame#{frame.objectName()} {{ background: {colour}; border-radius: 8px; }}"
         )

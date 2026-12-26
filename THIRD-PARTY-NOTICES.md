@@ -86,3 +86,10 @@ The demonstration project under `src/slr_studio/demo/` — its records, its
 PDFs and its decisions — is generated for this repository and is part of
 the work, under the same licence. It describes no real study, and nothing
 in it is a finding about anything.
+
+## Astryx design tokens
+
+The greys, accent and status colours, corner sizes and spacing steps in
+`src/slr_studio/ui/theme.py` follow the design tokens of Astryx, copyright (c)
+2026 Meta Platforms, Inc., MIT licence, https://github.com/meta/astryx. No
+Astryx code is included.

@@ -57,7 +57,7 @@ class TestNavigator:
 class TestExtractPage:
     def test_it_reports_what_has_been_extracted(self, extract):
         _, page = extract
-        assert "relationship(s)" in page.status_label.text()
+        assert "relationships" in page.status_label.text()
         assert "extracted" in page.status_label.text()
 
     def test_the_inventory_lists_every_relationship(self, extract, window):

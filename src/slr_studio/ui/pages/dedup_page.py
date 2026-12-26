@@ -22,16 +22,22 @@ from PySide6.QtWidgets import (
 )
 
 from ...dedup import DedupEngine, DedupSettings
-from ..widgets import FlowLayout, SimpleTable, section_label
+from ..widgets import FlowLayout, SimpleTable, n_of, section_label, set_empty_text
 from ..workers import Task
 from .base import StagePage
 
 __all__ = ["DedupPage"]
 
 
+def _rule(name: str) -> str:
+    """The matching rule in words."""
+    return {"doi_exact": "same DOI", "title_year": "same title and year",
+            "fuzzy_title": "similar title"}.get(name, str(name).replace("_", " "))
+
+
 class DedupPage(StagePage):
     title = "Deduplicate"
-    subtitle = "DOI, then title and year, then fuzzy title."
+    subtitle = "Matches by DOI, then by title and year, then by similar title"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -71,12 +77,12 @@ class DedupPage(StagePage):
         self._layout.addLayout(controls)
 
         self.summary_label = QLabel("Not run yet.")
-        self.summary_label.setStyleSheet("color: #5b6677;")
+        self.summary_label.setStyleSheet("color: #445564;")
         self._layout.addWidget(self.summary_label)
 
         self.warning_label = QLabel("")
         self.warning_label.setWordWrap(True)
-        self.warning_label.setStyleSheet("color: #a8450c;")
+        self.warning_label.setStyleSheet("color: #7a5200;")
         self.warning_label.hide()
         self._layout.addWidget(self.warning_label)
 
@@ -93,15 +99,16 @@ class DedupPage(StagePage):
         layout.setContentsMargins(0, 8, 0, 0)
 
         hint = QLabel(
-            "Pairs the rules could not settle. Your decision overrides the "
+            "Pairs the app could not settle. Your decision replaces the "
             "automatic one and is written to the audit log."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         layout.addWidget(hint)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.pair_list = QListWidget()
+        set_empty_text(self.pair_list, "No pairs to decide")
         self.pair_list.setMaximumWidth(280)
         self.pair_list.setWordWrap(True)
         self.pair_list.setHorizontalScrollBarPolicy(
@@ -116,6 +123,7 @@ class DedupPage(StagePage):
 
         compare = QSplitter(Qt.Orientation.Horizontal)
         self.left_view = QTextBrowser()
+        set_empty_text(self.left_view, "Choose a pair to compare the two records")
         self.right_view = QTextBrowser()
         compare.addWidget(self.left_view)
         compare.addWidget(self.right_view)
@@ -124,7 +132,7 @@ class DedupPage(StagePage):
 
         self.evidence_label = QLabel("")
         self.evidence_label.setWordWrap(True)
-        self.evidence_label.setStyleSheet("color: #5b6677;")
+        self.evidence_label.setStyleSheet("color: #445564;")
         right_layout.addWidget(self.evidence_label)
 
         decision = QHBoxLayout()
@@ -182,8 +190,8 @@ class DedupPage(StagePage):
 
     def _run_done(self, result) -> None:
         self.status_message.emit(
-            f"Deduplication merged {result.n_merged} record(s); "
-            f"{result.n_uncertain} pair(s) need review."
+            f"Deduplication merged {n_of(result.n_merged, 'record')}; "
+            f"{n_of(result.n_uncertain, 'pair')} need review."
         )
         self.refresh()
         self.data_changed.emit()
@@ -235,7 +243,7 @@ class DedupPage(StagePage):
             ("Accession", record.get("accession") or "—"),
         ]
         body = "".join(
-            f"<tr><td style='color:#5b6677;padding-right:10px;white-space:nowrap'>{esc(k)}</td>"
+            f"<tr><td style='color:#445564;padding-right:10px;white-space:nowrap'>{esc(k)}</td>"
             f"<td>{esc(v)}</td></tr>"
             for k, v in rows
         )
@@ -261,7 +269,7 @@ class DedupPage(StagePage):
             f"{k}={v}" for k, v in evidence.items() if k != "reason"
         )
         self.evidence_label.setText(
-            f"Rule: {pair['rule']}, score {pair['score']:.3f}"
+            f"Rule: {_rule(pair['rule'])}, score {pair['score']:.3f}"
             + (f" — {reason}" if reason else "")
             + (f"\n{detail}" if detail else "")
         )
@@ -292,14 +300,14 @@ class DedupPage(StagePage):
             )
         else:
             self.summary_label.setText(
-                f"{summary['n_identified']} record(s) imported. Not deduplicated yet."
+                f"{n_of(summary['n_identified'], 'record')} imported. Not deduplicated yet."
             )
 
         self._pairs = engine.pending_pairs()
         self.pair_list.clear()
         for pair in self._pairs:
             item = QListWidgetItem(
-                f"#{pair['id']}  {pair['rule']}  {pair['score']:.2f}\n"
+                f"#{pair['id']}  {_rule(pair['rule'])}  {pair['score']:.2f}\n"
                 f"{pair['a'].get('title', '')[:60]}"
             )
             self.pair_list.addItem(item)
@@ -318,7 +326,7 @@ class DedupPage(StagePage):
                     m["kept_db"],
                     f"#{m['merged_record_id']} {m['merged_title'][:60]}",
                     m["merged_db"],
-                    m["rule"],
+                    _rule(m["rule"]),
                     f"{m['score']:.3f}",
                 ]
                 for m in engine.merged_groups()

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from ...core.protocol import ProtocolError, parse_a_priori_constructs
 from ..dialogs import FrameworkDialog, ProtocolDialog
-from ..widgets import SimpleTable, hint_label, section_label, text_area
+from ..widgets import SimpleTable, hint_label, n_of, section_label, text_area
 from .base import StagePage
 
 __all__ = ["ProjectPage"]
@@ -37,7 +37,7 @@ __all__ = ["ProjectPage"]
 
 class ProjectPage(StagePage):
     title = "Project"
-    subtitle = "The protocol everything else is judged against."
+    subtitle = "The protocol that every later decision is checked against"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -87,7 +87,7 @@ class ProjectPage(StagePage):
         dates.addStretch(1)
 
         self.languages_edit = QLineEdit()
-        self.languages_edit.setPlaceholderText("English, Spanish — blank means no limit")
+        self.languages_edit.setPlaceholderText("English, Spanish (leave blank for no limit)")
         self.email_edit = QLineEdit()
         self.email_edit.setPlaceholderText(
             "Used to identify you to the Unpaywall API when retrieving full texts"
@@ -199,7 +199,6 @@ class ProjectPage(StagePage):
 
         buttons = QHBoxLayout()
         self.save_button = QPushButton("Save protocol fields")
-        self.save_button.setObjectName("primary")
         self.save_button.clicked.connect(self._save)
         buttons.addWidget(self.save_button)
         self.lock_button = QPushButton("Draft and lock protocol")
@@ -343,7 +342,7 @@ class ProjectPage(StagePage):
             return
         with_definitions = sum(1 for _, definition in constructs if definition)
         self.constructs_count.setText(
-            f"{len(constructs)} construct(s), {with_definitions} with a "
+            f"{n_of(len(constructs), 'construct')}, {with_definitions} with a "
             "definition of your own. The rest will be defined by the model "
             "for you to edit."
         )

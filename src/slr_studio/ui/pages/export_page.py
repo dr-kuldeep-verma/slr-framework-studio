@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...exports import SECTION_12, export_everything
-from ..widgets import SimpleTable, section_label
+from ..widgets import SimpleTable, n_of, quiet, section_label, set_empty_text
 from ..workers import Task
 from .base import StagePage
 
@@ -33,8 +33,8 @@ __all__ = ["ExportPage"]
 class ExportPage(StagePage):
     title = "Export"
     subtitle = (
-        "Everything the review produced, with every number read from the "
-        "database."
+        "Everything the review produced, with every number read from "
+        "its records"
     )
 
     def __init__(self, parent=None) -> None:
@@ -49,6 +49,7 @@ class ExportPage(StagePage):
         self.export_button = QPushButton("Export everything")
         self.export_button.clicked.connect(self._export)
         self.open_button = QPushButton("Open the exports folder")
+        quiet(self.open_button)
         self.open_button.clicked.connect(self._open_folder)
         row.addWidget(self.export_button)
         row.addWidget(self.open_button)
@@ -61,6 +62,7 @@ class ExportPage(StagePage):
         )
         splitter.addWidget(self.table)
         self.detail = QTextBrowser()
+        set_empty_text(self.detail, "Press Export everything to write the files. What was written is listed here")
         splitter.addWidget(self.detail)
         splitter.setSizes([360, 260])
         self._layout.addWidget(splitter, 1)
@@ -101,10 +103,10 @@ class ExportPage(StagePage):
     def _done(self, outcome) -> None:
         self.progress.hide()
         self.status_message.emit(
-            f"{len(outcome.written)} file(s) written to {outcome.folder}"
+            f"{n_of(len(outcome.written), 'file')} written to {outcome.folder}"
         )
         parts = [
-            f"<p><b>{len(outcome.written)} file(s) written</b> to "
+            f"<p><b>{n_of(len(outcome.written), 'file')} written</b> to "
             f"{html.escape(str(outcome.folder))}.</p><ul>"
         ]
         for path in sorted(outcome.written, key=lambda p: p.name):
@@ -116,7 +118,7 @@ class ExportPage(StagePage):
                 parts.append(f"<li>{html.escape(reason)}</li>")
             parts.append("</ul>")
         if outcome.failed:
-            parts.append("<p style='color:#8a1f1f'><b>Failed</b></p><ul>")
+            parts.append("<p style='color:#aa071e'><b>Failed</b></p><ul>")
             for kind, reason in outcome.failed.items():
                 parts.append(
                     f"<li>{html.escape(kind)}: {html.escape(reason)}</li>"
@@ -162,23 +164,21 @@ class ExportPage(StagePage):
             )
         self.table.fill(rows)
         self.summary.setText(
-            f"{n_ready} of {len(SECTION_12)} output(s) can be written from "
-            "this review as it stands. Anything not ready is left out rather "
-            "than written empty, because an empty file in the folder reads "
-            "as a finding."
+            f"{n_ready} of {n_of(len(SECTION_12), 'output')} can be written from "
+            "this review now. Files that are not ready are left out."
         )
 
         problems = self.project.audit.verify()
         n_entries = self.project.db.scalar("SELECT COUNT(*) FROM audit_log")
         if problems:
             self.audit.setHtml(
-                f"<p style='color:#8a1f1f'><b>The audit chain is broken at "
-                f"{len(problems)} point(s).</b> Every export carries this "
+                f"<p style='color:#aa071e'><b>The audit chain is broken at "
+                f"{n_of(len(problems), 'point')}.</b> Every export carries this "
                 "result; explain it before relying on the review.</p>"
             )
         else:
             self.audit.setHtml(
-                f"<p>{n_entries} entry(ies). The chain is intact: every "
+                f"<p>{n_of(n_entries, 'entry')}. The chain is intact: every "
                 "entry's hash matches its content and the entry before it. "
                 "The exported audit log carries this result.</p>"
             )

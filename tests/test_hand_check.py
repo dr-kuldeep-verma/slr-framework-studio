@@ -68,8 +68,12 @@ def test_a_null_finding_reads_as_one():
     assert said == "“Trust” has NO significant effect on “Use”"
 
 
-def test_the_window_saves_an_answer(project, qt_app):
+def test_the_window_saves_an_answer(project, qt_app, monkeypatch):
+    from slr_studio.ui import hand_check_dialog
     from slr_studio.ui.hand_check_dialog import HandCheckDialog
+
+    # The study drawn may have a single finding; the last answer opens a message.
+    monkeypatch.setattr(hand_check_dialog.QMessageBox, "information", lambda *a: None)
 
     HandCheck(project).draw(1, 2)
     dialog = HandCheckDialog(project)

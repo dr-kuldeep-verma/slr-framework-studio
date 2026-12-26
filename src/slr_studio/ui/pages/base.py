@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QScrollArea,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -67,7 +68,8 @@ class StagePage(QWidget):
 
         self._layout = QVBoxLayout(self._content)
         self._layout.setContentsMargins(28, 24, 28, 32)
-        self._layout.setSpacing(14)
+        self._layout.setSpacing(16)
+        self._emphasised = None
 
     def scroll_to_top(self) -> None:
         """Put the page back at the top. Called when the page is shown.
@@ -76,6 +78,24 @@ class StagePage(QWidget):
         which reads as a page that has lost its heading.
         """
         self._scroll.verticalScrollBar().setValue(0)
+
+    def tidy_tabs(self) -> None:
+        """The same space inside every tab, on every page."""
+        for tabs in self.findChildren(QTabWidget):
+            for index in range(tabs.count()):
+                layout = tabs.widget(index).layout()
+                if layout is not None:
+                    layout.setContentsMargins(16, 16, 16, 16)
+
+    def emphasise(self, name: str | None) -> None:
+        """Fill in the one button the next step is about, and no other."""
+        button = getattr(self, name, None) if name else None
+        for each, mark in ((self._emphasised, ""), (button, "primary")):
+            if each is not None:
+                each.setObjectName(mark)
+                each.style().unpolish(each)
+                each.style().polish(each)
+        self._emphasised = button
 
     def set_project(self, project: Project | None) -> None:
         self.project = project

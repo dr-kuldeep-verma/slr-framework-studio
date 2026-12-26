@@ -58,7 +58,7 @@ class PlaceholderPage(StagePage):
         stage = _wrapped(build_stage, QSizePolicy.Policy.Preferred)
         # Spacing above comes from the layout, not a stylesheet margin: a
         # margin is drawn inside the widget's height and would eat a line.
-        stage.setStyleSheet("color: #5b6677;")
+        stage.setStyleSheet("color: #445564;")
         self._layout.addWidget(stage, 0, Qt.AlignmentFlag.AlignHCenter)
         self._layout.addStretch(2)
 

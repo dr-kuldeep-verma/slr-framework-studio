@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from ..extraction import ANSWERS, HandCheck
 from ..extraction.engine import ExtractionError
+from .widgets import n_of
 
 __all__ = ["HandCheckDialog"]
 
@@ -175,7 +176,7 @@ class HandCheckDialog(QDialog):
             return html.escape(str(value or ""))
 
         self.finding_view.setHtml(
-            f"<p style='color:#5b6677'>{esc(item['title'])} ({esc(item['year'])})</p>"
+            f"<p style='color:#445564'>{esc(item['title'])} ({esc(item['year'])})</p>"
             f"<p style='font-size:15px'><b>The app recorded:</b><br>{esc(item['says'])}</p>"
             f"<p><b>Statistics recorded:</b> {esc(item['statistics']) or 'none'}</p>"
             f"<p><b>Quotation, PDF page {esc(item['page'])}:</b><br>“{esc(item['quote'])}”</p>"
@@ -216,8 +217,8 @@ class HandCheckDialog(QDialog):
             r = self.check.result()
             QMessageBox.information(
                 self, "Check by hand",
-                self.check.sentence() or f"{r['drawn'] - r['done']} finding(s) still "
-                "need an answer. Use Back to reach them.")
+                self.check.sentence() or f"{n_of(r['drawn'] - r['done'], 'finding')} left "
+                "to answer. Use Back to reach them.")
 
     # -- the article -----------------------------------------------------------
 

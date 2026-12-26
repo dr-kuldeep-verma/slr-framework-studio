@@ -191,7 +191,7 @@ class TestScreenPage:
             page.decisions_table.item(r, 0).text()
             for r in range(page.decisions_table.rowCount())
         }
-        assert {"Screener A", "Screener B"} <= reviewers
+        assert {"AI screener A", "AI screener B"} <= reviewers
 
     def test_a_human_decision_clears_the_item(self, screened, qt_app):
         window, page = screened

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from .. import __app_name__, __author__, __source_url__, __version__
 from ..core.project import Project, ProjectError
 from .scrolling import make_scrollable
+from .widgets import n_of
 from .pages import (
     DedupPage,
     ExportPage,
@@ -55,6 +56,37 @@ _FUTURE_STAGES = [
 _NAV_ICONS: dict = {}
 
 
+_TICK = "<span style='color:#0d7a24'>✓</span>"
+
+#: The button each next step is about, by the step's headline.
+_MAIN_BUTTON = {
+    "Lock the protocol": "lock_button",
+    "Remove duplicate records": "run_button",
+    "Run the pilot": "pilot_button",
+    "Screen all records": "run_button",
+    "Settle the records left unclear": "settle_button",
+    "Get the full texts": "lookup_button",
+    "Account for the reports you could not get": "rest_button",
+    "Assess the full texts against the criteria": "run_button",
+    "Decide the full texts waiting for you": "accept_button",
+    "Extract the included studies": "run_button",
+    "Propose a codebook": "propose_button",
+    "Approve the codebook": "approve_button",
+    "Map the extracted labels to constructs": "map_button",
+    "Harmonise the directions": "harmonise_button",
+    "Find studies that share a dataset": "find_links_button",
+    "Count and grade the evidence": "grade_button",
+    "Run the sensitivity analyses": "sensitivity_button",
+    "Propose themes": "propose_themes_button",
+    "Approve the themes": "approve_theme_button",
+    "Draft the propositions": "draft_button",
+    "Decide the propositions": "accept_button",
+    "Draw the framework": "maps_button",
+    "Draft the paper": "all_button",
+    "Export the review": "export_button",
+}
+
+
 def _nav_icon(mark: str):
     """A small tick, dot or blank for the section list (drawn, no image files)."""
     from PySide6.QtCore import QPointF
@@ -67,7 +99,7 @@ def _nav_icon(mark: str):
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if mark == "done":
-        painter.setBrush(QColor("#1d7a46"))
+        painter.setBrush(QColor("#0d7a24"))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(4, 4, 24, 24)
         pen = QPen(QColor("#ffffff"), 3.2)
@@ -80,10 +112,10 @@ def _nav_icon(mark: str):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
     elif mark == "next":
-        painter.setPen(QPen(QColor("#2f5fd0"), 2.5))
+        painter.setPen(QPen(QColor("#0064e0"), 2.5))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(6, 6, 20, 20)
-        painter.setBrush(QColor("#2f5fd0"))
+        painter.setBrush(QColor("#0064e0"))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(11, 11, 10, 10)
     painter.end()
@@ -163,6 +195,7 @@ class MainWindow(QMainWindow):
         self.nav = QListWidget()
         self.nav.setFixedWidth(208)
         self.nav.setObjectName("nav")
+        self.nav.setIconSize(QSize(18, 18))
         # Styled in theme.py. The stages are the spine of the
         # application, so how they look is not a per-window decision.
         layout.addWidget(self.nav)
@@ -178,8 +211,8 @@ class MainWindow(QMainWindow):
         header_bar = QWidget()
         header_bar.setObjectName("headerBar")
         header_layout = QVBoxLayout(header_bar)
-        header_layout.setContentsMargins(28, 16, 28, 16)
-        header_layout.setSpacing(3)
+        header_layout.setContentsMargins(28, 16, 28, 8)
+        header_layout.setSpacing(4)
         self.header_title = QLabel()
         self.header_title.setObjectName("headerTitle")
         header_layout.addWidget(self.header_title)
@@ -269,6 +302,7 @@ class MainWindow(QMainWindow):
         for title, summary, stage in _FUTURE_STAGES:
             self.pages.append(PlaceholderPage(title, summary, stage))
         for page in self.pages:
+            page.tidy_tabs()
             page.data_changed.connect(self._refresh_all)
             page.status_message.connect(self.statusBar().showMessage)
             self.stack.addWidget(page)
@@ -438,13 +472,16 @@ class MainWindow(QMainWindow):
             return
         self._next = step
         self.next_bar.setVisible(True)
-        progress = f" <span style='color:#5b6677'>({step.progress})</span>" if step.progress else ""
+        progress = f" <span style='color:#445564'>({step.progress})</span>" if step.progress else ""
         prefix = "Done:" if step.done else "Next step:"
         self.next_label.setText(f"<b>{prefix}</b> {step.headline}{progress}")
         self.next_how.setVisible(bool(step.steps or step.why))
         current = self.pages[self.nav.currentRow()].title if self.nav.currentRow() >= 0 else ""
         self.next_go.setText(f"Go to {step.page}")
-        self.next_go.setVisible(step.page != current)
+        # The bar under the page already has the button that goes there.
+        self.next_go.setVisible(False)
+        for page in self.pages:
+            page.emphasise(_MAIN_BUTTON.get(step.headline) if page.title == step.page else None)
         self._refresh_section_bar(step)
 
     def _page_index(self, title: str) -> int:
@@ -475,12 +512,9 @@ class MainWindow(QMainWindow):
             state = "done"
             following = self.pages[row + 1].title if row + 1 < len(self.pages) else ""
             if step.done and not following:
-                text = "<b>✓ The review is complete.</b>"
+                text = f"{_TICK} <b>The review is complete</b>"
             else:
-                text = f"<b>✓ {here} is complete.</b>"
-                if not step.done and target > row + 1:
-                    text += (f" <span style='color:#5b6677'>The next thing to do is on "
-                             f"{step.page}.</span>")
+                text = f"{_TICK} <b>{here} is complete</b>"
             goto = row + 1 if row + 1 < len(self.pages) else None
             if not step.done and target > row:
                 # Skip sections with nothing to do yet straight to the work.
@@ -490,14 +524,13 @@ class MainWindow(QMainWindow):
         elif target == row:
             state = "here"
             progress = f" ({step.progress})" if step.progress else ""
-            text = (f"<span style='color:#5b6677'>Still to do in {here}:</span> "
-                    f"{step.headline}{progress}")
+            text = f"<span style='color:#445564'>{here} is not finished{progress}</span>"
             goto = row + 1 if row + 1 < len(self.pages) else None
             label = f"Skip ahead to {self.pages[goto].title}" if goto is not None else ""
             primary = False
         else:
             state = "back"
-            text = (f"<b>{step.page} still needs you:</b> {step.headline}"
+            text = (f"<b>{step.page} still needs you</b>"
                     + (f" ({step.progress})" if step.progress else ""))
             goto = target
             label = f"← Back to {step.page}"
@@ -744,7 +777,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Audit trail broken",
-                f"{len(breaks)} problem(s) found.\n\n{detail}",
+                f"{n_of(len(breaks), 'problem')} found.\n\n{detail}",
             )
 
     def open_folder(self) -> None:

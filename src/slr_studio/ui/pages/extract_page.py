@@ -41,7 +41,9 @@ from ...extraction import (
 from ...extraction.engine import ExtractionError
 from ...extraction.schemas import DIRECTIONS
 from ..dialogs import confirm_cost
-from ..widgets import FlowLayout, SimpleTable, section_label
+from ..widgets import (
+    FlowLayout, SimpleTable, StopButton, n_of, quiet, section_label, set_empty_text,
+)
 from ..workers import Task
 from .base import StagePage
 
@@ -57,7 +59,7 @@ _REASON_LABELS = {
 
 class ExtractPage(StagePage):
     title = "Extract"
-    subtitle = "The study, the relationships it states, and the words each one rests on."
+    subtitle = "What each study measured and found, with the words it rests on"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -102,7 +104,7 @@ class ExtractPage(StagePage):
         )
         self.hand_check_button.clicked.connect(self._hand_check)
         controls.addWidget(self.hand_check_button)
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = StopButton()
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
         controls.addWidget(self.stop_button)
@@ -111,13 +113,16 @@ class ExtractPage(StagePage):
             "Picks a reproducible share of the reports for a second person to "
             "code independently, so inter-coder agreement can be reported."
         )
+        quiet(self.sample_button)
         self.sample_button.clicked.connect(self._choose_sample)
         controls.addWidget(self.sample_button)
         self.compare_button = QPushButton("Compare coders")
+        quiet(self.compare_button)
         self.compare_button.clicked.connect(self._compare)
         controls.addWidget(self.compare_button)
         controls.addStretch(1)
         self.export_button = QPushButton("Export extraction matrix")
+        quiet(self.export_button)
         self.export_button.clicked.connect(self._export)
         controls.addWidget(self.export_button)
         self._layout.addLayout(controls)
@@ -140,16 +145,18 @@ class ExtractPage(StagePage):
         layout.setContentsMargins(0, 8, 0, 0)
 
         hint = QLabel(
-            "A direction the blind check read differently, a quotation that is "
-            "not where it says, a study called an experiment without a control. "
-            "The extracted value stands until you change it."
+            "Reports with something to check: a direction the second "
+            "reading saw differently, a quotation not found on its page, or "
+            "a study called an experiment without a control. Nothing "
+            "changes until you change it."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         layout.addWidget(hint)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.queue_list = QListWidget()
+        set_empty_text(self.queue_list, "Nothing is waiting for you")
         self.queue_list.setMaximumWidth(290)
         self.queue_list.setWordWrap(True)
         self.queue_list.setHorizontalScrollBarPolicy(
@@ -163,6 +170,7 @@ class ExtractPage(StagePage):
         right_layout.setContentsMargins(12, 0, 0, 0)
 
         self.study_view = QTextBrowser()
+        set_empty_text(self.study_view, "Choose a report on the left to see what was extracted from it")
         self.study_view.setMaximumHeight(185)
         right_layout.addWidget(self.study_view)
 
@@ -209,11 +217,11 @@ class ExtractPage(StagePage):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 8, 0, 0)
         note = QLabel(
-            "Every relationship the synthesis will read, with the authors' own "
-            "labels. Mapping these onto shared constructs is the next stage."
+            "Every relationship found, in the authors' own words. The next "
+            "stage groups these labels into shared constructs."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #5b6677;")
+        note.setStyleSheet("color: #445564;")
         layout.addWidget(note)
         self.inventory_table = SimpleTable(
             ["Record", "Study", "Predictor", "Outcome", "Type", "Direction",
@@ -228,12 +236,11 @@ class ExtractPage(StagePage):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 8, 0, 0)
         note = QLabel(
-            "Agreement is reported field by field. Two coders almost always "
-            "agree about the country and often differ about the design family; "
-            "one pooled number would hide exactly that."
+            "Agreement is shown field by field, because coders usually "
+            "agree on the country and often differ on the study design."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #5b6677;")
+        note.setStyleSheet("color: #445564;")
         layout.addWidget(note)
 
         layout.addWidget(section_label("Reports chosen for second coding"))
@@ -328,8 +335,8 @@ class ExtractPage(StagePage):
     def _done(self, outcome) -> None:
         self.progress.hide()
         self.status_message.emit(
-            f"Extracted {outcome.n_done} report(s) and "
-            f"{outcome.n_relationships} relationship(s); "
+            f"Extracted {n_of(outcome.n_done, 'report')} and "
+            f"{n_of(outcome.n_relationships, 'relationship')}; "
             f"{outcome.n_queued} waiting for you."
         )
         for message in outcome.messages:
@@ -391,10 +398,10 @@ class ExtractPage(StagePage):
         except Exception as exc:
             QMessageBox.warning(self, "Cannot import these corrections", str(exc))
             return
-        self.status_message.emit(f"{changed} finding(s) corrected.")
+        self.status_message.emit(f"{n_of(changed, 'finding')} corrected.")
         QMessageBox.information(
             self, "Corrections imported",
-            f"{changed} finding(s) were corrected.\n\nIf you have already harmonised or "
+            f"{n_of(changed, 'finding')} were corrected.\n\nIf you have already harmonised or "
             "graded, do it again on the Synthesise page: harmonise the directions, build "
             "the datasets, then count and grade.")
         self.refresh()
@@ -402,15 +409,15 @@ class ExtractPage(StagePage):
 
     def _imported(self, outcome) -> None:
         self.status_message.emit(
-            f"Imported {outcome.n_done} report(s) and {outcome.n_relationships} "
-            "relationship(s).")
+            f"Imported {n_of(outcome.n_done, 'report')} and {outcome.n_relationships} "
+            "relationships.")
         found = outcome.n_quotes_on_cited_page
         QMessageBox.information(
             self, "Extraction imported",
-            f"{outcome.n_done} report(s) and {outcome.n_relationships} relationship(s) "
+            f"{n_of(outcome.n_done, 'report')} and {n_of(outcome.n_relationships, 'relationship')} "
             f"were imported.\n\n{found} of {outcome.n_quotes_checked} quotations are on "
             f"the page they cite; {outcome.n_quotes_elsewhere} are on another page and "
-            f"{outcome.n_quotes_not_found} were not found. {outcome.n_queued} item(s) are "
+            f"{outcome.n_quotes_not_found} were not found. {n_of(outcome.n_queued, 'item')} are "
             "waiting for you."
             + "".join(f"\n\n{m}" for m in outcome.messages))
         self.refresh()
@@ -523,7 +530,7 @@ class ExtractPage(StagePage):
             return
         QMessageBox.information(
             self, "Second-coding sample",
-            f"{len(chosen)} report(s) chosen: "
+            f"{n_of(len(chosen), 'report')} chosen: "
             + ", ".join(str(r) for r in chosen)
             + ".\n\nThe same reports are chosen on any machine, so the sample "
             "is reproducible.",
@@ -600,7 +607,7 @@ class ExtractPage(StagePage):
         if extraction.get("design_downgraded"):
             meta.append(("Design note", extraction.get("design_note")))
         rows = "".join(
-            f"<tr><td style='color:#5b6677;padding-right:10px;white-space:nowrap;"
+            f"<tr><td style='color:#445564;padding-right:10px;white-space:nowrap;"
             f"vertical-align:top'>{esc(k)}</td><td>{esc(v)}</td></tr>"
             for k, v in meta
         )
@@ -653,18 +660,18 @@ class ExtractPage(StagePage):
         self.corrections_button.setEnabled(locked)
 
         self.status_label.setText(
-            f"{summary.get('n_included', 0)} included report(s) · "
+            f"{n_of(summary.get('n_included', 0), 'included report')} · "
             f"{summary.get('n_extracted', 0)} extracted · "
-            f"{summary.get('n_relationships', 0)} relationship(s) · "
+            f"{n_of(summary.get('n_relationships', 0), 'relationship')} · "
             f"{summary.get('n_pending', 0)} still to extract · "
             f"{summary.get('n_awaiting_review', 0)} waiting for you"
             + (
-                f" · {summary['n_direction_mismatches']} direction(s) the check "
+                f" · {n_of(summary['n_direction_mismatches'], 'direction')} the check "
                 "disagreed with"
                 if summary.get("n_direction_mismatches") else ""
             )
             + (
-                f" · {summary['n_designs_downgraded']} design(s) downgraded"
+                f" · {n_of(summary['n_designs_downgraded'], 'design')} downgraded"
                 if summary.get("n_designs_downgraded") else ""
             )
         )

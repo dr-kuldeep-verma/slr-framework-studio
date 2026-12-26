@@ -86,7 +86,7 @@ class TestRetrievePage:
             "('include', 'unclear')"
         )
         assert page.record_list.count() == expected
-        assert "report(s) sought" in page.status_label.text()
+        assert "reports sought" in page.status_label.text()
 
     def test_it_says_plainly_what_it_will_not_do(self, retrieve):
         _, page = retrieve

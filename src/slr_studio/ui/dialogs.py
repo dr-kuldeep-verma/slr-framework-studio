@@ -184,7 +184,7 @@ def _api_specs() -> list:
 def _muted(text: str = "") -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setStyleSheet("color: #5b6677;")
+    label.setStyleSheet("color: #445564;")
     return label
 
 
@@ -1253,13 +1253,13 @@ class CostDialog(QDialog):
             f"Completion tokens: about {estimate.completion_tokens:,}\n"
             f"Model: {estimate.model}"
         )
-        details.setStyleSheet("color: #5b6677;")
+        details.setStyleSheet("color: #445564;")
         layout.addWidget(details)
 
         for note in getattr(estimate, "notes", []):
             label = QLabel(note)
             label.setWordWrap(True)
-            label.setStyleSheet("color: #5b6677;")
+            label.setStyleSheet("color: #445564;")
             layout.addWidget(label)
 
         if getattr(estimate, "billing", "tokens") == "plan":
@@ -1282,7 +1282,7 @@ class CostDialog(QDialog):
                 "what it has already decided."
             )
             caveat.setWordWrap(True)
-            caveat.setStyleSheet("color: #5b6677;")
+            caveat.setStyleSheet("color: #445564;")
             layout.addWidget(caveat)
 
         buttons = QDialogButtonBox(

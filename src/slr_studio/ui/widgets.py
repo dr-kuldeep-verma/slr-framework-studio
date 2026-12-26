@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QFont
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -23,7 +23,122 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-__all__ = ["DropArea", "SimpleTable", "hint_label", "section_label", "text_area"]
+__all__ = [
+    "DropArea", "SimpleTable", "StopButton", "hint_label", "mark_who", "n_of", "quiet",
+    "section_label", "set_empty_text", "text_area",
+]
+
+
+def n_of(number, noun: str) -> str:
+    """"1 record", "2 records", "3 studies": a count the way a person writes it."""
+    if number == 1:
+        return f"1 {noun}"
+    if noun.endswith("y") and noun[-2:-1] not in "aeiou":
+        noun = noun[:-1] + "ie"
+    shown = f"{number:,}" if isinstance(number, int) else f"{number}"
+    return f"{shown} {noun}s"
+
+
+def quiet(*buttons: QPushButton) -> None:
+    """Draw buttons that are used now and then without a border."""
+    for button in buttons:
+        button.setProperty("quiet", True)
+
+
+class StopButton(QPushButton):
+    """There only while something is running to stop.
+
+    Pages enable it when a run starts and disable it when the run ends;
+    being seen follows from that.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Stop")
+        self.setEnabled(False)
+        self.hide()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange and self.parent() is not None:
+            self.setVisible(self.isEnabled())
+
+
+class _EmptyText(QLabel):
+    """A line near the top of a list while the list has nothing in it."""
+
+    def __init__(self, view, text: str) -> None:
+        super().__init__(text, view.viewport())
+        self._view = view
+        self.setObjectName("emptyText")
+        self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        self.setWordWrap(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        model = view.model()
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+            signal.connect(self._sync)
+        view.viewport().installEventFilter(self)
+        self._sync()
+
+    def _sync(self, *_args) -> None:
+        self.setGeometry(self._view.viewport().rect().adjusted(12, 24, -12, -4))
+        self.setVisible(self._view.model().rowCount() == 0)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self._sync()
+        return False
+
+
+def set_empty_text(view, text: str) -> None:
+    """Say what an empty panel is waiting for, instead of showing a blank box."""
+    if hasattr(view, "setPlaceholderText"):
+        view.setPlaceholderText(text)
+    else:
+        _EmptyText(view, text)
+
+
+_WHO_ICONS: dict = {}
+
+
+def _who_icon(who: str):
+    """A person for the reviewer, a small processor for the AI."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+    if who in _WHO_ICONS:
+        return _WHO_ICONS[who]
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if who == "you":
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#0a1317"))
+        painter.drawEllipse(QRectF(10.5, 4, 11, 11))
+        body = QPainterPath()
+        body.moveTo(5, 28)
+        body.cubicTo(5, 14.5, 27, 14.5, 27, 28)
+        body.closeSubpath()
+        painter.drawPath(body)
+    else:
+        painter.setPen(QPen(QColor("#445564"), 2.4))
+        painter.drawRoundedRect(QRectF(8, 8, 16, 16), 3, 3)
+        for at in (12.5, 19.5):
+            for line in ((at, 3.5, at, 8), (at, 24, at, 28.5), (3.5, at, 8, at),
+                         (24, at, 28.5, at)):
+                painter.drawLine(QPointF(line[0], line[1]), QPointF(line[2], line[3]))
+    painter.end()
+    icon = QIcon(pixmap)
+    _WHO_ICONS[who] = icon
+    return icon
+
+
+def mark_who(table: QTableWidget, who: list[str], column: int = 0) -> None:
+    """Show who made each decision, "ai" or "you", the same way everywhere."""
+    for row, value in enumerate(who):
+        item = table.item(row, column)
+        if item is not None:
+            item.setIcon(_who_icon(value))
 
 
 def section_label(text: str) -> QLabel:
@@ -109,7 +224,7 @@ class DropArea(QFrame):
         self._filter = file_filter
         self.setAcceptDrops(True)
         self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setMinimumHeight(110)
+        self.setMinimumHeight(112)
         self.setObjectName("dropArea")
         self._set_active(False)
 
@@ -127,8 +242,8 @@ class DropArea(QFrame):
         layout.addLayout(row)
 
     def _set_active(self, active: bool) -> None:
-        colour = "#2d6cdf" if active else "#9aa4b2"
-        background = "#eef4ff" if active else "transparent"
+        colour = "#0064e0" if active else "#a4b0bc"
+        background = "#e3f0ff" if active else "transparent"
         self.setStyleSheet(
             f"#dropArea {{ border: 2px dashed {colour}; border-radius: 8px; "
             f"background: {background}; }}"
@@ -198,9 +313,13 @@ class SimpleTable(QTableWidget):
         self.setHorizontalHeaderLabels(headers)
         self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.setAlternatingRowColors(True)
+        self.setShowGrid(False)
+        self.setIconSize(QSize(16, 16))
         self.verticalHeader().setVisible(False)
         header = self.horizontalHeader()
+        # A heading starts where the words under it start.
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setHighlightSections(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         # Columns of prose have to be told to share the leftover width.
         # Left to size themselves to their contents they push the columns
@@ -216,9 +335,10 @@ class SimpleTable(QTableWidget):
             for c, value in enumerate(row):
                 item = QTableWidgetItem("" if value is None else str(value))
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                    )
+                    right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    item.setTextAlignment(right)
+                    if r == 0 and self.horizontalHeaderItem(c) is not None:
+                        self.horizontalHeaderItem(c).setTextAlignment(right)
                 if self._wrap:
                     item.setToolTip(item.text())
                 self.setItem(r, c, item)

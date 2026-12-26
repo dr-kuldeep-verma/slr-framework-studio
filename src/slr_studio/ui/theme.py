@@ -19,34 +19,43 @@ use them.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtGui import QColor, QFont, QPalette
 
 __all__ = ["COLOURS", "STYLESHEET", "apply_theme", "app_icon"]
 
 COLOURS = {
-    # Surfaces, from the page backwards.
-    "window": "#f4f6f9",      # behind everything
+    # Greys, accent and status colours follow the Astryx design tokens
+    # (Meta, MIT licence), with its translucent ones worked out on white.
+    "window": "#f1f4f7",      # behind everything
     "surface": "#ffffff",     # cards, tables, inputs
-    "sunken": "#eef1f6",      # alternate table rows, disabled inputs
-    "border": "#dde3ec",      # hairlines
-    "border_strong": "#c5cedb",
+    "sunken": "#f3f6f7",      # hover, disabled inputs
+    "border": "#e6ebee",      # hairlines
+    "border_strong": "#ccd3db",
+    "border_control": "#a4b0bc",  # the edge of a field
     # Text.
-    "text": "#1b2330",
-    "muted": "#5b6677",       # explanatory prose, secondary columns
-    "faint": "#8b95a5",       # placeholders
+    "text": "#0a1317",
+    "muted": "#445564",       # explanatory prose, secondary columns
+    "placeholder": "#64737f",
+    "faint": "#8794a1",       # disabled
     # The accent, spent only on the next action.
-    "accent": "#2f5fd0",
-    "accent_hover": "#2851bb",
-    "accent_pressed": "#23459e",
-    "accent_wash": "#e8eefc",  # selected rows, selected nav item
+    "accent": "#0064e0",
+    "accent_hover": "#0059c8",
+    "accent_pressed": "#004dad",
+    "accent_wash": "#e3f0ff",  # selected rows, selected nav item
+    "accent_text": "#0457bf",  # accent used as text on the wash
     # Reserved for a decision that needs attention.
-    "warning": "#9a4b06",
-    "warning_wash": "#fdf3e7",
-    "danger": "#a4262c",
+    "warning": "#7a5200",
+    "warning_wash": "#fcf3dc",
+    "danger": "#aa071e",
     # A finished section.
-    "success": "#1d7a46",
-    "success_wash": "#e9f6ee",
+    "success": "#0d7a24",
 }
+
+#: Forward slashes on every system: Qt's stylesheets read nothing else.
+_CHEVRON = (Path(__file__).resolve().parent.parent
+            / "resources" / "icons" / "chevron-down.png").as_posix()
 
 #: Applied to the whole application. Qt's stylesheet dialect is CSS-like but
 #: not CSS: no variables, no shorthand for transitions, and a selector that
@@ -73,22 +82,22 @@ QToolTip {{
 QMenuBar {{
     background: {surface};
     border-bottom: 1px solid {border};
-    padding: 2px 6px;
+    padding: 4px 8px;
 }}
 QMenuBar::item {{
-    padding: 6px 10px;
-    border-radius: 5px;
+    padding: 4px 8px;
+    border-radius: 4px;
 }}
-QMenuBar::item:selected {{ background: {accent_wash}; color: {accent}; }}
+QMenuBar::item:selected {{ background: {accent_wash}; color: {accent_text}; }}
 
 QMenu {{
     background: {surface};
     border: 1px solid {border};
-    padding: 5px;
+    padding: 4px;
 }}
-QMenu::item {{ padding: 7px 26px 7px 22px; border-radius: 5px; }}
-QMenu::item:selected {{ background: {accent_wash}; color: {accent}; }}
-QMenu::separator {{ height: 1px; background: {border}; margin: 5px 8px; }}
+QMenu::item {{ padding: 8px 24px; border-radius: 4px; }}
+QMenu::item:selected {{ background: {accent_wash}; color: {accent_text}; }}
+QMenu::separator {{ height: 1px; background: {border}; margin: 4px 8px; }}
 
 QStatusBar {{
     background: {surface};
@@ -105,25 +114,23 @@ QStatusBar::item {{ border: none; }}
     border: none;
     border-right: 1px solid {border};
     outline: none;
-    padding: 10px 8px;
+    padding: 12px 8px;
 }}
 #nav::item {{
-    padding: 10px 12px;
+    padding: 6px 8px;
+    min-height: 24px;
     margin: 1px 0;
-    border-radius: 7px;
+    border-radius: 8px;
     color: {text};
 }}
 #nav::item:hover {{ background: {sunken}; }}
-#nav::item:selected {{ background: {accent_wash}; color: {accent}; }}
+#nav::item:selected {{ background: {accent_wash}; color: {accent_text}; }}
 #nav::item:disabled {{ color: {faint}; }}
 
 /* The strip above the stage: what this page is, then what it is for. */
-#headerBar {{
-    background: {surface};
-    border-bottom: 1px solid {border};
-}}
+#headerBar {{ background: {surface}; }}
 #headerTitle {{
-    font-size: 16pt;
+    font-size: 15pt;
     font-weight: 600;
     color: {text};
 }}
@@ -131,7 +138,7 @@ QStatusBar::item {{ border: none; }}
 
 /* The next step for this review, under the header on every page. */
 #nextStepBar {{
-    background: {accent_wash};
+    background: {surface};
     border-bottom: 1px solid {border};
 }}
 #nextStepText {{ color: {text}; }}
@@ -140,13 +147,6 @@ QStatusBar::item {{ border: none; }}
 #sectionBar {{
     background: {surface};
     border-top: 1px solid {border};
-}}
-#sectionBar[state="done"] {{
-    background: {success_wash};
-    border-top: 1px solid #bfe3cc;
-}}
-#sectionBar[state="back"] {{
-    background: {warning_wash};
 }}
 #sectionText {{ color: {text}; }}
 
@@ -158,12 +158,12 @@ QStatusBar::item {{ border: none; }}
 
 #sectionLabel {{ font-weight: 600; color: {text}; }}
 #hintLabel {{ color: {muted}; }}
+#emptyText {{ color: {placeholder}; }}
 #blockerLabel {{
     background: {warning_wash};
-    border: 1px solid #f0dcc0;
-    border-left: 3px solid {warning};
-    border-radius: 7px;
-    padding: 11px 14px;
+    border: 1px solid #ecd9a8;
+    border-radius: 8px;
+    padding: 12px 16px;
     color: {warning};
 }}
 
@@ -174,16 +174,16 @@ QStatusBar::item {{ border: none; }}
 QGroupBox {{
     background: {surface};
     border: 1px solid {border};
-    border-radius: 10px;
+    border-radius: 12px;
     margin-top: 8px;
-    padding: 16px 16px 14px 16px;
+    padding: 16px;
     font-weight: 600;
 }}
 QGroupBox::title {{
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    left: 14px;
-    padding: 0 5px;
+    left: 12px;
+    padding: 0 4px;
     color: {muted};
     background: transparent;
 }}
@@ -199,8 +199,8 @@ QFrame[frameShape="4"], QFrame[frameShape="5"] {{   /* HLine, VLine */
 QPushButton {{
     background: {surface};
     border: 1px solid {border_strong};
-    border-radius: 7px;
-    padding: 8px 15px;
+    border-radius: 8px;
+    padding: 6px 12px;
     color: {text};
     min-height: 18px;
 }}
@@ -213,6 +213,25 @@ QPushButton:disabled {{
 }}
 QPushButton:focus {{ border-color: {accent}; }}
 
+/* Used now and then: exports, second coding, skipping a step. Still there to
+   be found, without competing with the action the page is about. */
+QPushButton[quiet="true"] {{ background: transparent; border-color: transparent; color: {muted}; }}
+QPushButton[quiet="true"]:hover {{ background: {border}; color: {text}; }}
+QPushButton[quiet="true"]:pressed {{ background: {border_strong}; }}
+QPushButton[quiet="true"]:disabled {{ color: {faint}; }}
+QPushButton[quiet="true"]:focus {{ border-color: {accent}; }}
+
+QToolButton {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 4px 8px;
+    color: {muted};
+    font-weight: 600;
+}}
+QToolButton:hover {{ background: {sunken}; color: {text}; }}
+QToolButton:focus {{ border-color: {accent}; }}
+
 /* The one action a page wants next. At most one per card: a page where
    everything is emphasised is a page where nothing is. */
 QPushButton#primary {{
@@ -224,17 +243,17 @@ QPushButton#primary {{
 QPushButton#primary:hover {{ background: {accent_hover}; border-color: {accent_hover}; }}
 QPushButton#primary:pressed {{ background: {accent_pressed}; }}
 QPushButton#primary:disabled {{
-    background: #b9c6e4;
-    border-color: #b9c6e4;
-    color: #f2f5fb;
+    background: {sunken};
+    border-color: {border};
+    color: {faint};
 }}
 
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     background: {surface};
-    border: 1px solid {border_strong};
-    border-radius: 7px;
-    padding: 6px 9px;
-    selection-background-color: {accent};
+    border: 1px solid {border_control};
+    border-radius: 8px;
+    padding: 6px 8px;
+    selection-background-color: {accent_text};
     selection-color: #ffffff;
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
@@ -246,7 +265,11 @@ QSpinBox:disabled, QComboBox:disabled {{
     background: {sunken};
     color: {faint};
 }}
-QPlainTextEdit, QTextEdit {{ padding: 8px 9px; }}
+QPlainTextEdit, QTextEdit {{ padding: 8px; }}
+
+/* Something to read, not a field to fill in, so a lighter edge. */
+QTextBrowser {{ border: 1px solid {border_strong}; }}
+QTextBrowser:focus {{ border: 1px solid {accent}; }}
 
 /* Restyling the input box leaves Fusion's spin buttons drawn against the
    old metrics: two slivers overlapping the border. Given a size and a
@@ -273,14 +296,16 @@ QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
    squares in the corner of every year field and every dropdown. Fusion's
    own arrows are the right shape, and inherit the palette. */
 
-/* The dropdown button is left alone for the same reason as the spin
-   buttons: overriding it stopped the arrow being drawn at all, and a
-   combo box with no arrow does not look like a combo box. */
+/* The dropdown's arrow is a picture: without one Qt draws none at all once
+   the button is restyled, and Fusion's own sits in a square grey notch. */
+QComboBox {{ padding-right: 28px; min-height: 18px; }}
+QComboBox::drop-down {{ border: none; width: 28px; }}
+QComboBox::down-arrow {{ image: url("{chevron}"); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{
     background: {surface};
     border: 1px solid {border};
     selection-background-color: {accent_wash};
-    selection-color: {accent};
+    selection-color: {accent_text};
     padding: 4px;
     outline: none;
 }}
@@ -297,32 +322,32 @@ QComboBox QAbstractItemView {{
 QProgressBar {{
     background: {sunken};
     border: none;
-    border-radius: 5px;
+    border-radius: 4px;
     min-height: 24px;
     text-align: center;
     font-weight: 600;
     color: {text};
 }}
 /* Pale, because the text is drawn across it and has to stay readable. */
-QProgressBar::chunk {{ background: #a9c3f7; border-radius: 5px; }}
+QProgressBar::chunk {{ background: #a8cdfb; border-radius: 4px; }}
 
 /* -- tables ------------------------------------------------------------ */
 
-/* No gridlines. A table of titles and decisions is read along its rows,
-   and vertical rules cut every row into pieces. */
+/* A line under each row and none between columns. A table of titles and
+   decisions is read along its rows, and vertical rules cut them up. */
 QTableWidget, QTableView {{
     background: {surface};
-    alternate-background-color: {sunken};
     border: 1px solid {border};
-    border-radius: 9px;
+    border-radius: 12px;
     gridline-color: transparent;
     outline: none;
     selection-background-color: {accent_wash};
     selection-color: {text};
 }}
 QTableWidget::item, QTableView::item {{
-    padding: 7px 9px;
+    padding: 8px;
     border: none;
+    border-bottom: 1px solid {border};
 }}
 QTableWidget::item:selected, QTableView::item:selected {{
     background: {accent_wash};
@@ -334,41 +359,41 @@ QHeaderView::section {{
     color: {muted};
     border: none;
     border-bottom: 1px solid {border};
-    padding: 9px;
+    padding: 8px;
     font-weight: 600;
 }}
-QHeaderView::section:first {{ border-top-left-radius: 9px; }}
-QHeaderView::section:last {{ border-top-right-radius: 9px; }}
+QHeaderView::section:first {{ border-top-left-radius: 12px; }}
+QHeaderView::section:last {{ border-top-right-radius: 12px; }}
 QTableCornerButton::section {{ background: {surface}; border: none; }}
 
 QListWidget, QTreeWidget {{
     background: {surface};
     border: 1px solid {border};
-    border-radius: 9px;
+    border-radius: 12px;
     outline: none;
     padding: 4px;
 }}
-QListWidget::item, QTreeWidget::item {{ padding: 6px 8px; border-radius: 5px; }}
+QListWidget::item, QTreeWidget::item {{ padding: 8px; border-radius: 8px; }}
 QListWidget::item:selected, QTreeWidget::item:selected {{
     background: {accent_wash};
-    color: {accent};
+    color: {accent_text};
 }}
 
 QTabWidget::pane {{
     background: {surface};
     border: 1px solid {border};
-    border-radius: 9px;
+    border-radius: 12px;
     top: -1px;
 }}
 QTabBar::tab {{
     background: transparent;
     border: none;
-    padding: 9px 15px;
-    margin-right: 2px;
+    padding: 8px 12px;
+    margin-right: 4px;
     color: {muted};
 }}
 QTabBar::tab:selected {{
-    color: {accent};
+    color: {accent_text};
     border-bottom: 2px solid {accent};
     font-weight: 600;
 }}
@@ -411,7 +436,7 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 QDialog {{ background: {window}; }}
 QDialogButtonBox QPushButton {{ min-width: 84px; }}
-""".format(**COLOURS)
+""".format(**COLOURS, chevron=_CHEVRON)
 
 
 def _palette() -> QPalette:
@@ -434,7 +459,7 @@ def _palette() -> QPalette:
         palette.setColor(group, QPalette.ColorRole.Base, c["surface"])
         palette.setColor(group, QPalette.ColorRole.AlternateBase, c["sunken"])
         palette.setColor(group, QPalette.ColorRole.Text, c["text"])
-        palette.setColor(group, QPalette.ColorRole.PlaceholderText, c["faint"])
+        palette.setColor(group, QPalette.ColorRole.PlaceholderText, c["placeholder"])
         palette.setColor(group, QPalette.ColorRole.Button, c["surface"])
         palette.setColor(group, QPalette.ColorRole.ButtonText, c["text"])
         palette.setColor(group, QPalette.ColorRole.Highlight, c["accent"])
@@ -488,8 +513,6 @@ def app_icon():
     Small sizes are a simplified drawing, not a shrunken large one, so each
     is added separately and Qt picks the closest.
     """
-    from pathlib import Path
-
     from PySide6.QtGui import QIcon
 
     icon = QIcon()

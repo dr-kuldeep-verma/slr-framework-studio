@@ -35,7 +35,7 @@ from ...ai.settings import load_settings, provider_from_settings
 from ...exports import write_graded_inventory
 from ...synthesis import SynthesisEngine, SynthesisError, SynthesisSettings
 from ..dialogs import confirm_cost
-from ..widgets import SimpleTable, section_label
+from ..widgets import SimpleTable, n_of, quiet, section_label, set_empty_text
 from ..workers import Task
 from .base import StagePage
 
@@ -47,8 +47,8 @@ _GRADE_ORDER = ("strong", "moderate", "emerging", "contested", "tentative", "ass
 class SynthesisePage(StagePage):
     title = "Synthesise"
     subtitle = (
-        "One vocabulary, one sign convention, one vote per dataset — and the "
-        "graded inventory everything after this may cite."
+        "Shared constructs, one direction for each, and one vote per "
+        "sample"
     )
 
     def __init__(self, parent=None) -> None:
@@ -89,10 +89,9 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "A construct is a thing the studies measured, not a word they "
-                "used. Nothing is mapped until you approve the codebook, "
-                "because an unread codebook would make the model's vocabulary "
-                "the review's."
+                "A construct is something the studies measured, whatever name "
+                "each study gave it. Check the list and approve it: nothing is "
+                "mapped until you do."
             )
         )
         # What "Propose a codebook" does depends on the approach recorded in
@@ -131,9 +130,9 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "Each author label is placed against a construct by what was "
-                "measured, not by the words. Doubtful placements are flagged "
-                "for you; confirming or moving one is logged as an override."
+                "Each author label is matched to a construct by what was "
+                "measured. Doubtful matches are flagged for you, and your "
+                "changes are logged."
             )
         )
         row = QHBoxLayout()
@@ -145,6 +144,7 @@ class SynthesisePage(StagePage):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.contestable_list = QListWidget()
+        set_empty_text(self.contestable_list, "No doubtful labels")
         self.contestable_list.setMaximumWidth(300)
         self.contestable_list.setWordWrap(True)
         self.contestable_list.currentRowChanged.connect(self._show_mapping)
@@ -154,6 +154,7 @@ class SynthesisePage(StagePage):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 0, 0, 0)
         self.mapping_view = QTextBrowser()
+        set_empty_text(self.mapping_view, "Choose a label to see where it came from")
         right_layout.addWidget(self.mapping_view, 1)
 
         decide = QHBoxLayout()
@@ -184,11 +185,10 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "Which pole of each construct counts as \"more\"? This is "
-                "always your decision: it fixes the sign of every finding, so "
-                "a model choosing it would be choosing what the review says. "
-                "Once every construct has one, harmonisation re-expresses the "
-                "findings against them and records each sign it flips."
+                "Say which end of each construct counts as \"more\". Only you "
+                "decide this, because it sets the sign of every finding. The "
+                "app then puts all findings in the same direction and records "
+                "each sign it changes."
             )
         )
         row = QHBoxLayout()
@@ -226,11 +226,9 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "A team that publishes one survey four times should not "
-                "out-vote four independent studies. Possible shared samples "
-                "are found from authors, site, sample size and dates, and put "
-                "to you: reports are only collapsed into one vote once you "
-                "confirm."
+                "Articles that report the same survey should count once. The "
+                "app suggests possible matches from authors, place, sample size "
+                "and dates, and you confirm or reject each one."
             )
         )
         row = QHBoxLayout()
@@ -267,9 +265,8 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "One vote per dataset, counted and graded. This is the only "
-                "thing the framework may cite: a proposition that rests on "
-                "anything not in this table is rejected."
+                "Each sample counts once. Propositions can cite only the links "
+                "in this table."
             )
         )
         row = QHBoxLayout()
@@ -281,13 +278,14 @@ class SynthesisePage(StagePage):
         row.addWidget(self.override_button)
         row.addStretch(1)
         self.export_button = QPushButton("Export the inventory")
+        quiet(self.export_button)
         self.export_button.clicked.connect(self._export)
         row.addWidget(self.export_button)
         layout.addLayout(row)
 
         self.rules_label = QLabel()
         self.rules_label.setWordWrap(True)
-        self.rules_label.setStyleSheet("color: #5b6677;")
+        self.rules_label.setStyleSheet("color: #445564;")
         layout.addWidget(self.rules_label)
 
         self.inventory_table = SimpleTable(
@@ -302,9 +300,9 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "The same counting under five different rules. A link that "
-                "holds under all of them is a different kind of finding from "
-                "one that disappears when the weakest studies are removed."
+                "The same count under five different rules. A link that holds "
+                "under all of them is safer than one that disappears when the "
+                "weakest studies are removed."
             )
         )
         row = QHBoxLayout()
@@ -324,10 +322,8 @@ class SynthesisePage(StagePage):
         page, layout = _tab()
         layout.addWidget(
             _hint(
-                "Where datasets disagree, the disagreement is the finding. "
-                "Each contested link is explained from the study "
-                "characteristics, with at most one suggested remedy for you "
-                "to accept or reject. Nothing is applied until you do."
+                "Links where the studies disagree. The AI suggests a reason "
+                "from how the studies differ, and you accept or reject it."
             )
         )
         row = QHBoxLayout()
@@ -536,11 +532,11 @@ class SynthesisePage(StagePage):
         self.mapping_view.setHtml(
             f"<h3>{html.escape(mapping['label'])}</h3>"
             f"<p><b>Used as</b> {html.escape(mapping['role'])}, "
-            f"{mapping['n_uses']} time(s)</p>"
+            f"{n_of(mapping['n_uses'], 'time')}</p>"
             f"<p><b>Placed in</b> {html.escape(mapping['construct_name'] or '—')}</p>"
             f"<p><b>Read as</b> {html.escape(mapping['measured_as'] or '—')}</p>"
             f"<p><b>Reasoning</b> {html.escape(mapping['rationale'] or '—')}</p>"
-            f"<p style='color:#9a4b06'><b>Flagged because</b> "
+            f"<p style='color:#7a5200'><b>Flagged because</b> "
             f"{html.escape(mapping['contest_reason'] or '—')}</p>"
         )
 
@@ -728,7 +724,7 @@ class SynthesisePage(StagePage):
                 more = f", and {len(declared) - 6} more" if len(declared) > 6 else ""
                 self.approach_label.setText(
                     f"This review is top-down: its protocol declares "
-                    f"{len(declared)} construct(s) — {names}{more}. Proposing "
+                    f"{n_of(len(declared), 'construct')} — {names}{more}. Proposing "
                     "a codebook writes their definitions against the "
                     "extracted labels. The model cannot add a construct or "
                     "take one away; labels that fit none of them go to the "
@@ -742,10 +738,9 @@ class SynthesisePage(StagePage):
                 )
         else:
             self.approach_label.setText(
-                "This review is bottom-up: the model proposes constructs from "
-                "the extracted labels, and you edit them. To start from "
-                "constructs of your own instead, change the framework "
-                "development approach on the Project page."
+                "The AI proposes constructs from the extracted labels, and you "
+                "edit them. To start from your own constructs instead, change "
+                "the framework development approach on the Project page."
             )
 
     def refresh(self) -> None:
@@ -759,11 +754,11 @@ class SynthesisePage(StagePage):
         self._graded = engine.graded_inventory()
 
         self.status_label.setText(
-            f"{counts.get('n_labels', 0)} label(s) from the extraction · "
-            f"{counts.get('n_constructs', 0)} approved construct(s) · "
+            f"{n_of(counts.get('n_labels', 0), 'label')} from the extraction · "
+            f"{n_of(counts.get('n_constructs', 0), 'approved construct')} · "
             f"{counts.get('n_mapped', 0)} mapped · "
-            f"{counts.get('n_datasets', 0)} dataset(s) · "
-            f"{counts.get('n_graded_links', 0)} graded link(s), of which "
+            f"{n_of(counts.get('n_datasets', 0), 'dataset')} · "
+            f"{n_of(counts.get('n_graded_links', 0), 'graded link')}, of which "
             f"{counts.get('n_strong', 0)} strong and "
             f"{counts.get('n_contested', 0)} contested."
         )
@@ -798,7 +793,7 @@ class SynthesisePage(StagePage):
         elif counts.get("n_mapped") and engine.constructs_without_orientation():
             missing = engine.constructs_without_orientation()
             message = (
-                f"{len(missing)} construct(s) have no reference orientation: "
+                f"{n_of(len(missing), 'construct')} have no reference orientation: "
                 + ", ".join(c["name"] for c in missing[:5])
                 + ". Until each one has one, a positive finding and a "
                 "negative one cannot be compared."
@@ -950,7 +945,7 @@ def _tab() -> tuple[QWidget, QVBoxLayout]:
 def _hint(text: str) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setStyleSheet("color: #5b6677;")
+    label.setStyleSheet("color: #445564;")
     return label
 
 

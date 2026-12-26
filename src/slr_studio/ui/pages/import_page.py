@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from ...importers.registry import SUPPORTED_SUFFIXES
 from ...importers.service import ImportService
-from ..widgets import DropArea, SimpleTable, section_label
+from ..widgets import DropArea, SimpleTable, n_of, section_label
 from ..workers import Task
 from .base import StagePage
 
@@ -27,7 +27,7 @@ _FILE_FILTER = (
 
 class ImportPage(StagePage):
     title = "Import"
-    subtitle = "Bring in RIS, PubMed, EndNote XML and CSV exports."
+    subtitle = "Bring in RIS, PubMed, EndNote XML and CSV exports"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -42,7 +42,7 @@ class ImportPage(StagePage):
         self._layout.addWidget(self.drop)
 
         self.busy_label = QLabel("")
-        self.busy_label.setStyleSheet("color: #2d6cdf;")
+        self.busy_label.setStyleSheet("color: #0064e0;")
         self._layout.addWidget(self.busy_label)
 
         self._layout.addWidget(section_label("Files imported"))
@@ -59,11 +59,11 @@ class ImportPage(StagePage):
 
         self._layout.addWidget(section_label("Seed studies"))
         seed_hint = QLabel(
-            "Studies the search must find. A seed that is missing is the first "
-            "sign the query is too narrow."
+            "Studies your search should have found. If one is missing, the "
+            "search may be too narrow."
         )
         seed_hint.setWordWrap(True)
-        seed_hint.setStyleSheet("color: #5b6677;")
+        seed_hint.setStyleSheet("color: #445564;")
         self._layout.addWidget(seed_hint)
 
         seed_row = QHBoxLayout()
@@ -92,7 +92,7 @@ class ImportPage(StagePage):
             )
             return
         service = ImportService(self.project)
-        self.busy_label.setText(f"Importing {len(paths)} file(s)…")
+        self.busy_label.setText(f"Importing {n_of(len(paths), 'file')}…")
         self.drop.setEnabled(False)
 
         task = Task(service.import_many, list(paths))
@@ -107,7 +107,7 @@ class ImportPage(StagePage):
         self.busy_label.setText("")
         total = sum(s.n_records for s in summaries)
         self.status_message.emit(
-            f"Imported {total} record(s) from {len(summaries)} file(s)."
+            f"Imported {n_of(total, 'record')} from {n_of(len(summaries), 'file')}."
         )
         if failures:
             from ...errorlog import log_path

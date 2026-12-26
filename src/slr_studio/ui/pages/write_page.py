@@ -22,7 +22,7 @@ from ...ai.client import AIClient
 from ...ai.settings import load_settings, provider_from_settings
 from ...writing import SECTIONS, ManuscriptEngine, WritingError, render_citations, write_manuscript
 from ..dialogs import confirm_cost
-from ..widgets import FlowLayout
+from ..widgets import FlowLayout, StopButton, n_of, set_empty_text
 from ..workers import Task
 from .base import StagePage
 
@@ -33,7 +33,10 @@ _BY = {"ai": "drafted by the AI", "human": "edited by you", "record": "from the 
 
 class WritePage(StagePage):
     title = "Write"
-    subtitle = "A draft of the paper from this review's own evidence, for you to rewrite."
+    subtitle = (
+        "A draft of the paper from this review's own evidence, for you "
+        "to rewrite"
+    )
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -49,13 +52,12 @@ class WritePage(StagePage):
 
         controls = FlowLayout()
         self.all_button = QPushButton("Write the sections still missing")
-        self.all_button.setObjectName("primary")
         self.all_button.clicked.connect(lambda: self._write(None))
         controls.addWidget(self.all_button)
         self.one_button = QPushButton("Write this section again")
         self.one_button.clicked.connect(self._write_one)
         controls.addWidget(self.one_button)
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = StopButton()
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
         controls.addWidget(self.stop_button)
@@ -95,6 +97,7 @@ class WritePage(StagePage):
         self.editor.setPlaceholderText("This section has not been written yet.")
         self.editor.textChanged.connect(self._edited)
         self.preview = QTextBrowser()
+        set_empty_text(self.preview, "This section has not been written yet")
         self.tabs.addTab(self.editor, "Edit")
         self.tabs.addTab(self.preview, "Read")
         self.tabs.currentChanged.connect(lambda _: self._render())
@@ -104,7 +107,7 @@ class WritePage(StagePage):
             "[ADD REFERENCE: …] marks a place where you need literature from outside "
             "this review.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         right_layout.addWidget(hint)
         splitter.addWidget(right)
         splitter.setSizes([230, 800])
@@ -186,8 +189,8 @@ class WritePage(StagePage):
 
     def _done(self, outcome) -> None:
         self.status_message.emit(
-            f"{len(outcome.written)} section(s) written; "
-            f"{outcome.n_problems} thing(s) to check.")
+            f"{n_of(len(outcome.written), 'section')} written; "
+            f"{n_of(outcome.n_problems, 'thing')} to check.")
         for message in outcome.messages:
             QMessageBox.warning(self, "Writing", message)
         self.refresh()
@@ -269,7 +272,7 @@ class WritePage(StagePage):
         QMessageBox.information(
             self, "Paper saved",
             f"Saved in the review's exports folder as {path.name}."
-            + (f"\n\n{n} thing(s) are still marked to check in the draft." if n else ""))
+            + (f"\n\n{n_of(n, 'thing')} are still marked to check in the draft." if n else ""))
         self.status_message.emit(f"Paper written to {path.name}.")
 
     # -- display ---------------------------------------------------------------------

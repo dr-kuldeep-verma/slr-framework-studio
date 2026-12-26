@@ -27,7 +27,10 @@ from PySide6.QtWidgets import (
 
 from ...fulltext.retrieval import RetrievalService
 from ...fulltext.unpaywall import UnpaywallClient, UnpaywallError
-from ..widgets import FlowLayout, DropArea, SimpleTable, section_label
+from ..widgets import (
+    DropArea, FlowLayout, SimpleTable, StopButton, n_of, quiet, section_label,
+    set_empty_text,
+)
 from ..workers import Task
 from .base import StagePage
 
@@ -43,7 +46,7 @@ _STATUS_LABELS = {
 
 class RetrievePage(StagePage):
     title = "Retrieve"
-    subtitle = "Find the full texts, and bring them into the project."
+    subtitle = "Find the full texts and bring them into the project"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -57,13 +60,13 @@ class RetrievePage(StagePage):
         self._layout.addWidget(self.status_label)
 
         notice = QLabel(
-            "This app finds links; it never downloads from a paywalled site, "
-            "uses your institutional login, solves a CAPTCHA or scrapes a "
-            "publisher. Follow a link, decide whether you may read it, and "
-            "save the file yourself."
+            "The app finds links to free copies. It never downloads from a "
+            "paywalled site, uses your university login or gets past a "
+            "CAPTCHA. Open a link, check that you may read it, and save the "
+            "file yourself."
         )
         notice.setWordWrap(True)
-        notice.setStyleSheet("color: #5b6677;")
+        notice.setStyleSheet("color: #445564;")
         self._layout.addWidget(notice)
 
         controls = FlowLayout()  # wraps instead of running off the edge
@@ -97,7 +100,7 @@ class RetrievePage(StagePage):
         self.abstract_button.clicked.connect(lambda: self._set_status("abstract_only"))
         controls.addWidget(self.abstract_button)
 
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = StopButton()
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
         controls.addWidget(self.stop_button)
@@ -108,6 +111,7 @@ class RetrievePage(StagePage):
             "Every report to retrieve, with DOI and free-copy links and the file "
             "name to save each PDF under, as a spreadsheet to work from."
         )
+        quiet(self.list_button)
         self.list_button.clicked.connect(self._download_list)
         controls.addWidget(self.list_button)
         self._layout.addLayout(controls)
@@ -139,6 +143,7 @@ class RetrievePage(StagePage):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.record_list = QListWidget()
+        set_empty_text(self.record_list, "No records need a full text yet")
         self.record_list.setMaximumWidth(330)
         self.record_list.setWordWrap(True)
         self.record_list.setHorizontalScrollBarPolicy(
@@ -151,6 +156,7 @@ class RetrievePage(StagePage):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 0, 0, 0)
         self.record_view = QTextBrowser()
+        set_empty_text(self.record_view, "Choose a record on the left")
         self.record_view.setOpenExternalLinks(True)
         right_layout.addWidget(self.record_view, 1)
 
@@ -171,22 +177,22 @@ class RetrievePage(StagePage):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 8, 0, 0)
         hint = QLabel(
-            "These files could not be tied to a record with enough confidence. "
-            "A PDF filed against the wrong study is worse than one filed "
-            "against none, so nothing here is attached until you say so."
+            "The app could not tell which record these files belong to. "
+            "Nothing is attached until you choose."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         layout.addWidget(hint)
 
         self.unmatched_list = QListWidget()
+        set_empty_text(self.unmatched_list, "No files to match")
         self.unmatched_list.setWordWrap(True)
         self.unmatched_list.currentRowChanged.connect(self._show_unmatched)
         layout.addWidget(self.unmatched_list, 1)
 
         self.unmatched_detail = QLabel()
         self.unmatched_detail.setWordWrap(True)
-        self.unmatched_detail.setStyleSheet("color: #5b6677;")
+        self.unmatched_detail.setStyleSheet("color: #445564;")
         layout.addWidget(self.unmatched_detail)
 
         row = QHBoxLayout()
@@ -241,7 +247,7 @@ class RetrievePage(StagePage):
         self.progress.hide()
         if isinstance(result, dict):
             self.status_message.emit(
-                f"Looked up {result.get('n_looked_up', 0)} DOI(s); "
+                f"Looked up {n_of(result.get('n_looked_up', 0), 'DOI')}; "
                 f"{result.get('n_open_access', 0)} have a free copy; "
                 f"{result.get('n_errors', 0)} could not be checked."
             )
@@ -251,7 +257,7 @@ class RetrievePage(StagePage):
             second = [o for o in result if o.held_as_second_copy]
             unmatched = [o for o in result if not o.matched]
             summary = (
-                f"Added {len(result)} file(s): {matched} matched automatically"
+                f"Added {n_of(len(result), 'file')}: {matched} matched automatically"
                 + (f", {len(again)} were already attached (skipped)" if again else "")
                 + (f", {len(second)} second copies held back" if second else "")
                 + (f", {len(unmatched) - len(second)} need matching by hand"
@@ -426,7 +432,7 @@ class RetrievePage(StagePage):
         ]
         reason, ok = QInputDialog.getItem(
             self, "Mark the rest as not retrieved",
-            f"{len(rest)} report(s) are still to find:\n{sample}{more}\n\n"
+            f"{n_of(len(rest), 'report')} are still to find:\n{sample}{more}\n\n"
             "They will be reported in PRISMA as 'reports not retrieved', with "
             "this reason. Choose one or type your own. If a full text turns up "
             "later, attach it and it counts as retrieved.\n\nReason:",
@@ -436,7 +442,7 @@ class RetrievePage(StagePage):
             return
         n = service.mark_rest_not_retrieved(reason)
         self.status_message.emit(
-            f"{n} report(s) marked as not retrieved. Next: the full-text assessment.")
+            f"{n_of(n, 'report')} marked as not retrieved. Next: the full-text assessment.")
         self.refresh()
         self.data_changed.emit()
 
@@ -527,14 +533,14 @@ class RetrievePage(StagePage):
         if record.get("filename"):
             meta.append(("File", f"{record['filename']} ({record['n_pages']} pages)"))
         rows = "".join(
-            f"<tr><td style='color:#5b6677;padding-right:10px;white-space:nowrap'>"
+            f"<tr><td style='color:#445564;padding-right:10px;white-space:nowrap'>"
             f"{esc(k)}</td><td>{esc(v)}</td></tr>"
             for k, v in meta
         )
         link = record.get("doi_link")
         link_html = (
             f"<p><a href='{esc(link)}'>{esc(link)}</a></p>" if link else
-            "<p style='color:#5b6677'>This record has no DOI.</p>"
+            "<p style='color:#445564'>This record has no DOI.</p>"
         )
         self.record_view.setHtml(
             f"<h3 style='margin:0 0 8px 0'>{esc(record.get('title'))}</h3>"
@@ -594,12 +600,12 @@ class RetrievePage(StagePage):
         # Always available: without an email, pressing it asks for one.
         self.lookup_button.setEnabled(True)
         self.status_label.setText(
-            f"{summary.get('n_sought', 0)} report(s) sought · "
+            f"{n_of(summary.get('n_sought', 0), 'report')} sought · "
             f"{summary.get('n_retrieved', 0)} retrieved · "
             f"{summary.get('n_not_retrieved', 0)} not retrieved · "
             f"{summary.get('n_abstract_only', 0)} abstract only · "
             f"{summary.get('n_pending', 0)} still to find · "
-            f"{summary.get('n_unmatched_pdfs', 0)} file(s) to match"
+            f"{n_of(summary.get('n_unmatched_pdfs', 0), 'file')} to match"
             + ("" if email else "  —  Find open-access copies will ask for "
                                "the contact email Unpaywall requires")
         )

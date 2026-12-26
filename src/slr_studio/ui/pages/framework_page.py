@@ -42,7 +42,7 @@ from ...framework import (
     read_proposition_file,
 )
 from ..dialogs import confirm_cost
-from ..widgets import SimpleTable, section_label
+from ..widgets import SimpleTable, n_of, quiet, section_label, set_empty_text
 from ..workers import Task
 from .base import StagePage
 
@@ -52,8 +52,8 @@ __all__ = ["FrameworkPage"]
 class FrameworkPage(StagePage):
     title = "Framework"
     subtitle = (
-        "Figures drawn from graded links only, and propositions that may cite "
-        "nothing else."
+        "Themes, propositions and figures, all drawn from the graded "
+        "links"
     )
 
     def __init__(self, parent=None) -> None:
@@ -92,9 +92,8 @@ class FrameworkPage(StagePage):
         page = QWidget()
         layout = QVBoxLayout(page)
         blurb = QLabel(
-            "One evidence map is drawn per theme. A theme you reject gets no "
-            "figure; a link whose two constructs sit in different themes "
-            "appears in none of them, and is listed on the Figures tab."
+            "Each approved theme gets its own evidence map. Links between "
+            "two themes are listed on the Figures tab."
         )
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
@@ -130,6 +129,7 @@ class FrameworkPage(StagePage):
         self.theme_table.itemSelectionChanged.connect(self._show_theme)
         splitter.addWidget(self.theme_table)
         self.theme_detail = QTextBrowser()
+        set_empty_text(self.theme_detail, "Choose a theme to see its constructs")
         splitter.addWidget(self.theme_detail)
         splitter.setSizes([520, 330])
         layout.addWidget(splitter, 1)
@@ -139,9 +139,8 @@ class FrameworkPage(StagePage):
         page = QWidget()
         layout = QVBoxLayout(page)
         blurb = QLabel(
-            "Every proposition must cite links from the graded inventory by "
-            "id. One that cites anything else is rejected whole, not trimmed, "
-            "and is shown here with the reason."
+            "Each proposition has to cite graded links. One that cites "
+            "anything else is rejected and shown here with the reason."
         )
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
@@ -179,6 +178,7 @@ class FrameworkPage(StagePage):
         )
         splitter.addWidget(self.proposition_table)
         self.proposition_detail = QTextBrowser()
+        set_empty_text(self.proposition_detail, "Choose a proposition to see the evidence behind it")
         splitter.addWidget(self.proposition_detail)
         splitter.setSizes([320, 280])
         layout.addWidget(splitter, 1)
@@ -188,10 +188,10 @@ class FrameworkPage(StagePage):
         page = QWidget()
         layout = QVBoxLayout(page)
         blurb = QLabel(
-            "Thick for strong, solid for moderate, dashed for emerging, a "
-            "head at each end where the association has no direction. Every "
-            "arrow carries its link id. Each figure is written three ways: "
-            "SVG to look at, PNG to paste, and PowerPoint you can edit."
+            "Thick lines are strong links, solid lines moderate and dashed "
+            "lines emerging. A head at both ends means no direction was "
+            "stated. Each figure is saved as SVG, PNG and an editable "
+            "PowerPoint file."
         )
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
@@ -202,6 +202,7 @@ class FrameworkPage(StagePage):
         self.integrated_button = QPushButton("Draw the integrated diagram")
         self.integrated_button.clicked.connect(self._draw_integrated)
         self.open_button = QPushButton("Open the figures folder")
+        quiet(self.open_button)
         self.open_button.clicked.connect(self._open_folder)
         for button in (
             self.maps_button, self.integrated_button, self.open_button
@@ -217,6 +218,7 @@ class FrameworkPage(StagePage):
         layout.addWidget(self.figure_table, 1)
 
         self.not_drawn = QTextBrowser()
+        set_empty_text(self.not_drawn, "Every link is drawn")
         self.not_drawn.setMaximumHeight(120)
         layout.addWidget(section_label("Links no evidence map shows"))
         layout.addWidget(self.not_drawn)
@@ -410,7 +412,7 @@ class FrameworkPage(StagePage):
         except Exception as exc:
             QMessageBox.warning(self, "Cannot import this file", str(exc))
             return
-        self.status_message.emit(f"{count} proposition(s) imported.")
+        self.status_message.emit(f"{n_of(count, 'proposition')} imported.")
         self.refresh()
         self.data_changed.emit()
 
@@ -472,7 +474,7 @@ class FrameworkPage(StagePage):
         parts = [f"<p><b>{html.escape(proposition['statement'])}</b></p>"]
         if proposition["status"] == "rejected" and proposition["status_reason"]:
             parts.append(
-                "<p style='color:#8a1f1f'><b>"
+                "<p style='color:#aa071e'><b>"
                 f"{html.escape(proposition['status_reason'])}</b></p>"
             )
         parts.append("<table cellpadding='3'>")
@@ -522,15 +524,15 @@ class FrameworkPage(StagePage):
         engine = self._engine()
         counts = engine.counts()
         self.summary.setText(
-            f"{counts.get('n_themes', 0)} theme(s), "
+            f"{n_of(counts.get('n_themes', 0), 'theme')}, "
             f"{counts.get('n_themes_approved', 0)} approved · "
-            f"{counts.get('n_propositions', 0)} proposition(s), "
+            f"{n_of(counts.get('n_propositions', 0), 'proposition')}, "
             f"{counts.get('n_accepted', 0)} accepted, "
             f"{counts.get('n_rejected', 0)} rejected · "
-            f"{counts.get('n_evidenced', 0)} evidenced link(s), "
-            f"{counts.get('n_mechanisms', 0)} proposed mechanism(s), "
-            f"{counts.get('n_untested', 0)} untested pathway(s) · "
-            f"{counts.get('n_figures', 0)} figure file(s)."
+            f"{n_of(counts.get('n_evidenced', 0), 'evidenced link')}, "
+            f"{n_of(counts.get('n_mechanisms', 0), 'proposed mechanism')}, "
+            f"{n_of(counts.get('n_untested', 0), 'untested pathway')} · "
+            f"{n_of(counts.get('n_figures', 0), 'figure file')}."
         )
 
         notices = []
@@ -542,7 +544,7 @@ class FrameworkPage(StagePage):
         rejected = counts.get("n_rejected", 0)
         if rejected:
             notices.append(
-                f"{rejected} proposition(s) were rejected because they cited "
+                f"{n_of(rejected, 'proposition')} were rejected because they cited "
                 "links that are not in the graded inventory, or claimed "
                 "evidence without citing any. They are listed on the "
                 "Propositions tab with the reason."

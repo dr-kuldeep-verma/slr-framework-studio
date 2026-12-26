@@ -30,7 +30,10 @@ from ...exports import write_screening_log
 from ...screening import ScreeningEngine, ScreeningSettings
 from ...screening.engine import ScreeningError
 from ..dialogs import confirm_cost
-from ..widgets import FlowLayout, SimpleTable, section_label
+from ..widgets import (
+    FlowLayout, SimpleTable, StopButton, mark_who, n_of, quiet, section_label,
+    set_empty_text,
+)
 from ..workers import Task
 from .base import StagePage
 
@@ -38,10 +41,10 @@ __all__ = ["ScreenPage"]
 
 _ROLE_LABELS = {
     "pilot_human": "Pilot (you)",
-    "screener_a": "Screener A",
-    "screener_b": "Screener B",
-    "adjudicator": "Adjudicator",
-    "qc": "Quality control",
+    "screener_a": "AI screener A",
+    "screener_b": "AI screener B",
+    "adjudicator": "AI adjudicator",
+    "qc": "AI quality check",
     "human": "You",
 }
 
@@ -104,7 +107,7 @@ class CriteriaPanel(QWidget):
             detail = code.get("definition") or ""
             parts.append(
                 f"<li><b>{escape(code['code'])}</b> {escape(code['label'])}"
-                + (f" — <span style='color:#5b6677'>{escape(detail)}</span>" if detail else "")
+                + (f" — <span style='color:#445564'>{escape(detail)}</span>" if detail else "")
                 + "</li>"
             )
         parts.append(f"<li><b>{OTHER_CODE}</b> — any other reason; say what it is.</li></ul>")
@@ -113,7 +116,10 @@ class CriteriaPanel(QWidget):
 
 class ScreenPage(StagePage):
     title = "Screen"
-    subtitle = "Two blinded AI screeners, adjudication, and your decision on what is left."
+    subtitle = (
+        "Two AI screeners read each record, and you decide what they "
+        "cannot settle"
+    )
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -141,6 +147,7 @@ class ScreenPage(StagePage):
         controls.addWidget(self.pilot_button)
 
         self.waive_button = QPushButton("Skip pilot…")
+        quiet(self.waive_button)
         self.waive_button.clicked.connect(self._waive_pilot)
         controls.addWidget(self.waive_button)
 
@@ -154,6 +161,7 @@ class ScreenPage(StagePage):
             "excluded, plus any exclusion that mentions the review's own "
             "concepts."
         )
+        quiet(self.qc_button)
         self.qc_button.clicked.connect(self._run_qc)
         controls.addWidget(self.qc_button)
 
@@ -165,13 +173,14 @@ class ScreenPage(StagePage):
         self.settle_button.clicked.connect(self._settle_unclear)
         controls.addWidget(self.settle_button)
 
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = StopButton()
         self.stop_button.clicked.connect(self._request_stop)
         self.stop_button.setEnabled(False)
         controls.addWidget(self.stop_button)
 
         controls.addStretch(1)
         self.export_button = QPushButton("Export screening log")
+        quiet(self.export_button)
         self.export_button.clicked.connect(self._export)
         controls.addWidget(self.export_button)
         self._layout.addLayout(controls)
@@ -195,12 +204,12 @@ class ScreenPage(StagePage):
         layout.setContentsMargins(0, 8, 0, 0)
 
         hint = QLabel(
-            "Conflicts, unclear records, rescued exclusions and a random audit "
-            "of decisions the screeners agreed on. Your decision overrides the "
-            "AI's and is written to the audit log."
+            "Records the screeners disagreed on or left unclear, and a "
+            "random check of decisions they agreed on. Your decision "
+            "replaces the AI's, and both stay in the audit log."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         layout.addWidget(hint)
 
         mode_row = QHBoxLayout()
@@ -218,13 +227,14 @@ class ScreenPage(StagePage):
             "one kept is a PDF to fetch."
         )
         self.revisit_hint.setWordWrap(True)
-        self.revisit_hint.setStyleSheet("color: #5b6677;")
+        self.revisit_hint.setStyleSheet("color: #445564;")
         self.revisit_hint.setVisible(False)
         layout.addWidget(self.revisit_hint)
         self._kept_unclear: set[int] = set()
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.queue_list = QListWidget()
+        set_empty_text(self.queue_list, "Nothing is waiting for you")
         self.queue_list.setMaximumWidth(300)
         self.queue_list.setWordWrap(True)
         self.queue_list.setHorizontalScrollBarPolicy(
@@ -238,6 +248,7 @@ class ScreenPage(StagePage):
         right_layout.setContentsMargins(12, 0, 0, 0)
 
         self.record_view = QTextBrowser()
+        set_empty_text(self.record_view, "Choose a record on the left to read its title and abstract")
         right_layout.addWidget(self.record_view, 3)
 
         self.criteria_panel = CriteriaPanel()
@@ -275,7 +286,7 @@ class ScreenPage(StagePage):
         # decisions come faster than an abstract can be read.
         self.unclear_note = QLabel()
         self.unclear_note.setWordWrap(True)
-        self.unclear_note.setStyleSheet("color: #5b6677;")
+        self.unclear_note.setStyleSheet("color: #445564;")
         right_layout.addWidget(self.unclear_note)
         self.pace_note = QLabel(
             "These decisions are coming within a few seconds of each other. "
@@ -283,7 +294,7 @@ class ScreenPage(StagePage):
             "abstract and the screeners' reasons."
         )
         self.pace_note.setWordWrap(True)
-        self.pace_note.setStyleSheet("color: #9a4b06;")
+        self.pace_note.setStyleSheet("color: #7a5200;")
         self.pace_note.setVisible(False)
         right_layout.addWidget(self.pace_note)
         self._decision_times: list[float] = []
@@ -299,13 +310,13 @@ class ScreenPage(StagePage):
         layout.setContentsMargins(0, 8, 0, 0)
 
         hint = QLabel(
-            "Label a sample yourself, then run the pilot. The sample is drawn "
-            "reproducibly from the project, so the same records are chosen on "
-            "any machine. The full run is blocked until the pilot has run or "
-            "been skipped with a reason."
+            "Label a sample yourself, then run the pilot. The app always "
+            "picks the same records for the same review. You can screen "
+            "everything once the pilot has run, or been skipped with a "
+            "reason."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         layout.addWidget(hint)
 
         self.pilot_progress_label = QLabel()
@@ -313,6 +324,7 @@ class ScreenPage(StagePage):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.pilot_list = QListWidget()
+        set_empty_text(self.pilot_list, "The pilot sample appears here")
         self.pilot_list.setMaximumWidth(300)
         self.pilot_list.setWordWrap(True)
         self.pilot_list.currentRowChanged.connect(self._show_pilot_record)
@@ -322,6 +334,7 @@ class ScreenPage(StagePage):
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 0, 0, 0)
         self.pilot_view = QTextBrowser()
+        set_empty_text(self.pilot_view, "Choose a record on the left to read its title and abstract")
         right_layout.addWidget(self.pilot_view, 1)
         self.pilot_criteria = CriteriaPanel()
         right_layout.addWidget(self.pilot_criteria)
@@ -350,13 +363,13 @@ class ScreenPage(StagePage):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 8, 0, 0)
         note = QLabel(
-            "Percentage agreement flatters any screening process when most "
-            "records are obvious excludes. κ corrects for chance; PABAK "
-            "corrects κ's own weakness when one category dominates. All "
-            "three are reported in the Methods draft."
+            "Percentage agreement looks high when most records are easy to "
+            "exclude. κ corrects for chance, and PABAK corrects κ when one "
+            "answer is much more common. The Methods draft reports all "
+            "three."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #5b6677;")
+        note.setStyleSheet("color: #445564;")
         layout.addWidget(note)
 
         self.agreement_table = SimpleTable(
@@ -428,11 +441,11 @@ class ScreenPage(StagePage):
     def _run_done(self, outcome) -> None:
         self.progress.hide()
         kind = "second look" if outcome.kind == "adjudication" else outcome.kind
-        parts = [f"{kind} run finished: {outcome.n_done} record(s)"]
+        parts = [f"{kind} run finished: {n_of(outcome.n_done, 'record')}"]
         if outcome.n_adjudicated:
             parts.append(f"{outcome.n_adjudicated} adjudicated")
         if outcome.n_qc_rescued:
-            parts.append(f"{outcome.n_qc_rescued} exclusion(s) rescued")
+            parts.append(f"{n_of(outcome.n_qc_rescued, 'exclusion')} rescued")
         if outcome.n_queued:
             parts.append(f"{outcome.n_queued} waiting for you")
         self.status_message.emit("; ".join(parts) + ".")
@@ -535,7 +548,7 @@ class ScreenPage(StagePage):
             return
         answer = QMessageBox.question(
             self, "Let the AI settle unclear records",
-            f"{n} unclear record(s) have an abstract. The AI will read each "
+            f"{n_of(n, 'unclear record')} have an abstract. The AI will read each "
             "one again against the protocol and include or exclude it where "
             "the abstract allows; the rest stay unclear and go to full text.\n\n"
             "Where it decides, its decision replaces the 'unclear', including "
@@ -641,7 +654,7 @@ class ScreenPage(StagePage):
             ("DOI", record.get("doi") or "—"),
         ]
         rows = "".join(
-            f"<tr><td style='color:#5b6677;padding-right:10px;white-space:nowrap'>"
+            f"<tr><td style='color:#445564;padding-right:10px;white-space:nowrap'>"
             f"{esc(k)}</td><td>{esc(v)}</td></tr>"
             for k, v in meta
         )
@@ -689,6 +702,8 @@ class ScreenPage(StagePage):
                 for d in item.get("decisions", [])
             ]
         )
+        mark_who(self.decisions_table, [
+            "you" if "human" in d["reviewer_role"] else "ai" for d in item.get("decisions", [])])
         current = item.get("current_code") or ""
         index = self.code_combo.findData(current)
         self.code_combo.setCurrentIndex(index if index >= 0 else 0)
@@ -812,7 +827,7 @@ class ScreenPage(StagePage):
             else ("pilot skipped" if summary["pilot_waived"] else "pilot not run")
         )
         self.status_label.setText(
-            f"{summary.get('n_to_screen', 0)} record(s) to screen · "
+            f"{n_of(summary.get('n_to_screen', 0), 'record')} to screen · "
             f"{summary.get('n_included', 0)} included · "
             f"{summary.get('n_excluded', 0)} excluded · "
             f"{summary.get('n_unclear', 0)} unclear · "

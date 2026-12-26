@@ -32,7 +32,9 @@ from ...fulltext import EligibilityEngine, EligibilitySettings
 from ...fulltext.decision_list import read_exclusion_list
 from ...fulltext.engine import EligibilityError
 from ..dialogs import NewCodesDialog, confirm_cost
-from ..widgets import FlowLayout, SimpleTable, section_label
+from ..widgets import (
+    FlowLayout, SimpleTable, StopButton, mark_who, n_of, section_label, set_empty_text,
+)
 from ..workers import Task
 from .base import StagePage
 
@@ -50,7 +52,10 @@ _REASON_LABELS = {
 
 class FullTextPage(StagePage):
     title = "Full-text"
-    subtitle = "Each report judged against the ordered criteria, with the page it rests on."
+    subtitle = (
+        "Each report checked against your criteria, with the page the "
+        "decision rests on"
+    )
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -85,7 +90,7 @@ class FullTextPage(StagePage):
             "excludes it with a code.")
         self.settle_button.clicked.connect(self._settle_unclear)
         controls.addWidget(self.settle_button)
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = StopButton()
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
         controls.addWidget(self.stop_button)
@@ -107,16 +112,17 @@ class FullTextPage(StagePage):
         layout.setContentsMargins(0, 8, 0, 0)
 
         hint = QLabel(
-            "An exclusion here is final and is reported in the PRISMA diagram, "
-            "so anything borderline comes to you. The page the assessment "
-            "quoted is shown underneath, as the app read it."
+            "Reports the AI was unsure of. An exclusion here goes into the "
+            "PRISMA diagram. The page the AI quoted is shown below the "
+            "assessment."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #5b6677;")
+        hint.setStyleSheet("color: #445564;")
         layout.addWidget(hint)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.queue_list = QListWidget()
+        set_empty_text(self.queue_list, "Nothing is waiting for you")
         self.queue_list.setMaximumWidth(300)
         self.queue_list.setWordWrap(True)
         self.queue_list.setHorizontalScrollBarPolicy(
@@ -130,6 +136,7 @@ class FullTextPage(StagePage):
         right_layout.setContentsMargins(12, 0, 0, 0)
 
         self.record_view = QTextBrowser()
+        set_empty_text(self.record_view, "Choose a report on the left to read its record")
         self.record_view.setMaximumHeight(170)
         right_layout.addWidget(self.record_view)
 
@@ -144,6 +151,7 @@ class FullTextPage(StagePage):
         self.page_label = section_label("The cited page")
         right_layout.addWidget(self.page_label)
         self.page_view = QTextBrowser()
+        set_empty_text(self.page_view, "The page the AI quoted appears here, with the passage marked")
         right_layout.addWidget(self.page_view, 1)
 
         decision_row = QHBoxLayout()
@@ -163,7 +171,7 @@ class FullTextPage(StagePage):
         right_layout.addLayout(decision_row)
         self.code_note = QLabel()
         self.code_note.setWordWrap(True)
-        self.code_note.setStyleSheet("color: #5b6677;")
+        self.code_note.setStyleSheet("color: #445564;")
         right_layout.addWidget(self.code_note)
 
         buttons = QHBoxLayout()
@@ -303,7 +311,7 @@ class FullTextPage(StagePage):
             return
         answer = QMessageBox.question(
             self, "Let the AI settle the unsure ones",
-            f"{n} report(s) are unclear. The AI reads each one again, this time "
+            f"{n_of(n, 'report')} are unclear. The AI reads each one again, this time "
             "the whole paper, and either includes it or excludes it under the "
             "first code it fails. If the paper never shows that it meets a "
             "criterion, it is excluded under that criterion's code.\n\n"
@@ -327,7 +335,7 @@ class FullTextPage(StagePage):
         suggested = min(20, n // 2)
         keep, ok = QInputDialog.getInt(
             self, "Accept all inclusions",
-            f"The AI included {n} report(s) as meeting {engine.inclusion_codes()}, "
+            f"The AI included {n_of(n, 'report')} as meeting {engine.inclusion_codes()}, "
             "each with a quotation found on the page it cites. Accepting them "
             "adds them to the review and to the next step.\n\n"
             "Your Methods section will say they were accepted together. Checking "
@@ -338,15 +346,15 @@ class FullTextPage(StagePage):
             return
         accepted = engine.accept_inclusions(keep=keep)
         self.status_message.emit(
-            f"{accepted} report(s) added to the review; {n - accepted} left for you to check.")
+            f"{n_of(accepted, 'report')} added to the review; {n - accepted} left for you to check.")
         self.refresh()
         self.data_changed.emit()
 
     def _done(self, outcome) -> None:
         self.progress.hide()
         self.status_message.emit(
-            f"Assessed {outcome.n_done} report(s); "
-            f"{outcome.n_quotes_on_cited_page} quotation(s) verified on the "
+            f"Assessed {n_of(outcome.n_done, 'report')}; "
+            f"{n_of(outcome.n_quotes_on_cited_page, 'quotation')} verified on the "
             f"page cited; {outcome.n_queued} waiting for you."
         )
         for message in outcome.messages:
@@ -503,7 +511,7 @@ class FullTextPage(StagePage):
             answer = QMessageBox.question(
                 self, "Check the earlier reports too?",
                 f"Added {', '.join(added)}. Reports assessed from now on use the "
-                f"longer list.\n\n{earlier} report(s) were kept or left unclear "
+                f"longer list.\n\n{n_of(earlier, 'report')} were kept or left unclear "
                 "before it existed. For the review to treat every report alike "
                 "they need assessing again. That is about "
                 f"{earlier} more calls when you press Assess retrieved reports; "
@@ -528,7 +536,7 @@ class FullTextPage(StagePage):
         codes = {f"{c['code']}  {c['label']}": c["code"]
                  for c in self.project.exclusion_codes()}
         choice, ok = QInputDialog.getItem(
-            self, "Exclude", f"Exclude {len(ids)} study(ies) under which code?",
+            self, "Exclude", f"Exclude {n_of(len(ids), 'study')} under which code?",
             list(codes), 0, False)
         if not ok:
             return
@@ -556,7 +564,7 @@ class FullTextPage(StagePage):
             Counter(code for _, code, _ in items).items()))
         answer = QMessageBox.question(
             self, "Exclude these studies?",
-            f"{len(items)} included study(ies) will be excluded ({tally}). This is "
+            f"{n_of(len(items), 'included study')} will be excluded ({tally}). This is "
             "recorded as your decision.\n\nAnything extracted from them leaves the "
             "synthesis, and comes back if you include them again.")
         if answer != QMessageBox.StandardButton.Yes:
@@ -566,7 +574,7 @@ class FullTextPage(StagePage):
         except EligibilityError as exc:
             QMessageBox.warning(self, "Nothing was excluded", str(exc))
             return
-        self.status_message.emit(f"{n} study(ies) excluded.")
+        self.status_message.emit(f"{n_of(n, 'study')} excluded.")
         self.refresh()
         self.data_changed.emit()
 
@@ -616,7 +624,7 @@ class FullTextPage(StagePage):
             ("Flagged because", item.get("review_reason") or item.get("detail")),
         ]
         rows = "".join(
-            f"<tr><td style='color:#5b6677;padding-right:10px;white-space:nowrap'>"
+            f"<tr><td style='color:#445564;padding-right:10px;white-space:nowrap'>"
             f"{esc(k)}</td><td>{esc(v)}</td></tr>"
             for k, v in meta
         )
@@ -640,6 +648,8 @@ class FullTextPage(StagePage):
                 for a in assessments
             ]
         )
+        mark_who(self.assessment_table, [
+            "ai" if a["reviewer_role"] == "assessor" else "you" for a in assessments])
 
         cited = next(
             (a for a in reversed(assessments)  # the latest, after a reassessment
@@ -705,7 +715,7 @@ class FullTextPage(StagePage):
             fixed = engine.recheck_quotes()
             if fixed:
                 self.status_message.emit(
-                    f"{fixed} quotation(s) once reported missing were found in "
+                    f"{n_of(fixed, 'quotation')} once reported missing were found in "
                     "their reports on rechecking.")
         summary = engine.summary()
         locked = summary["protocol_locked"]
@@ -719,7 +729,7 @@ class FullTextPage(StagePage):
         self.run_button.setEnabled(locked)
 
         self.status_label.setText(
-            f"{summary.get('n_retrieved', 0)} report(s) retrieved · "
+            f"{n_of(summary.get('n_retrieved', 0), 'report')} retrieved · "
             f"{summary.get('n_assessed', 0)} assessed · "
             f"{summary.get('n_included', 0)} included · "
             f"{summary.get('n_excluded', 0)} excluded · "
@@ -727,7 +737,7 @@ class FullTextPage(StagePage):
             f"{summary.get('n_pending', 0)} still to assess · "
             f"{summary.get('n_awaiting_review', 0)} waiting for you"
             + (
-                f" · {summary['quotes_not_found']} quotation(s) not found in their report"
+                f" · {n_of(summary['quotes_not_found'], 'quotation')} not found in their report"
                 if summary.get("quotes_not_found")
                 else ""
             )
