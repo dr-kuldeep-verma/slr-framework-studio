@@ -1289,6 +1289,8 @@ CREATE TABLE IF NOT EXISTS construct (
     -- 'other' is the residual code the spec allows: a label that genuinely
     -- fits nothing goes here rather than being forced into a construct.
     is_residual     INTEGER NOT NULL DEFAULT 0,
+    -- Groups unlike variables, so a direction would have no one meaning.
+    no_single_direction INTEGER NOT NULL DEFAULT 0,
 
     status          TEXT    NOT NULL DEFAULT 'proposed'
                     CHECK (status IN ('proposed','approved','rejected','merged')),
@@ -1998,6 +2000,41 @@ CREATE TABLE IF NOT EXISTS hand_check (
 """
 
 
+DIRECTION_SQL = """
+-- How many samples point each way for each link, whether or not their results
+-- are significant. Kept apart from graded_link: it answers another question.
+CREATE TABLE IF NOT EXISTS direction_link (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER,
+    analysis        TEXT    NOT NULL,
+    link_key        TEXT    NOT NULL,
+    predictor_construct INTEGER NOT NULL REFERENCES construct(id),
+    outcome_construct   INTEGER NOT NULL REFERENCES construct(id),
+    n_samples       INTEGER NOT NULL,
+    n_positive      INTEGER NOT NULL,
+    n_negative      INTEGER NOT NULL,
+    n_unclear       INTEGER NOT NULL,
+    n_clear_positive INTEGER NOT NULL,
+    n_clear_negative INTEGER NOT NULL,
+    share           REAL    NOT NULL,
+    sign_p          REAL,
+    median_beta     REAL,
+    verdict         TEXT    NOT NULL
+                    CHECK (verdict IN ('consistent','contested','too few')),
+    created_at      TEXT    NOT NULL,
+    UNIQUE (analysis, link_key)
+);
+"""
+
+
+def migrate_to_v15(connection) -> None:
+    connection.executescript(DIRECTION_SQL)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(construct)")}
+    if columns and "no_single_direction" not in columns:
+        connection.execute(
+            "ALTER TABLE construct ADD COLUMN no_single_direction INTEGER NOT NULL DEFAULT 0")
+
+
 def migrate_to_v14(connection) -> None:
     connection.executescript(HAND_CHECK_SQL)
 
@@ -2096,7 +2133,7 @@ def migrate_to_v10(connection) -> None:
 SCHEMA_SQL = (
     BASE_SQL + FRAMEWORK_DEFINITION_SQL + SCREENING_SQL + FULLTEXT_SQL + EXTRACTION_SQL + GAP_SQL
     + SYNTHESIS_SQL + FRAMEWORK_SQL + GAP_RUN_SQL + MANUSCRIPT_SQL + SET_ASIDE_SQL
-    + HAND_CHECK_SQL
+    + HAND_CHECK_SQL + DIRECTION_SQL
 )
 
 #: Applied in order to a project written by an older build. The key is the
@@ -2117,4 +2154,5 @@ MIGRATIONS: dict[int, "str | Callable[[Any], None]"] = {
     12: migrate_to_v12,
     13: migrate_to_v13,
     14: migrate_to_v14,
+    15: migrate_to_v15,
 }

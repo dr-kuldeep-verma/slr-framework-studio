@@ -1,7 +1,7 @@
 """The Excel graded inventory.
 
 The synthesis's output, in the form a supervisor, a co-author or a journal
-can recount by hand. Six sheets:
+can recount by hand. Its sheets:
 
 * **Inventory** — one row per link: grade, direction, counts, the Wilson
   interval, the sign test, and the sentence saying why it was graded that
@@ -12,6 +12,8 @@ can recount by hand. Six sheets:
   reference orientations and who approved them.
 * **Mapping** — which author label went to which construct, what the mapping
   took it to measure, and whether a human moved it.
+* **By direction** — which way the samples point for each link, significant
+  or not, when that count has been made.
 * **Sensitivity** — every link that changes grade or sign under one of the
   five analyses.
 * **Contradictions** — the contested links and the explanation offered for
@@ -202,6 +204,33 @@ def _contradictions_sheet(sheet, project) -> None:
     _style(sheet, {1: 34, 3: 60, 12: 36})
 
 
+def _direction_sheet(sheet, project) -> None:
+    from ..synthesis import DirectionRules
+
+    sheet.append([
+        "Link", "Analysis", "Samples", "Positive", "Negative", "No clear direction",
+        "Significant in every result, positive", "Significant in every result, negative",
+        "Share in one direction", "Sign test p", "Median coefficient", "Verdict",
+    ])
+    names = {"all": "All included studies", "no_high_concern": "Without high concern",
+             "late_exclusions_back": "Late exclusions put back"}
+    for row in project.db.query(
+        "SELECT * FROM direction_link ORDER BY "
+        "CASE analysis WHEN 'all' THEN 0 WHEN 'no_high_concern' THEN 1 ELSE 2 END, "
+        "n_samples DESC, link_key"
+    ):
+        sheet.append([
+            row["link_key"], names[row["analysis"]], row["n_samples"], row["n_positive"],
+            row["n_negative"], row["n_unclear"], row["n_clear_positive"],
+            row["n_clear_negative"], _percent(row["share"]),
+            "" if row["sign_p"] is None else round(row["sign_p"], 6),
+            "" if row["median_beta"] is None else round(row["median_beta"], 3), row["verdict"],
+        ])
+    sheet.append([])
+    sheet.append([DirectionRules().describe()])
+    _style(sheet, {1: 44, 2: 26, 7: 20, 8: 20, 12: 14})
+
+
 def write_graded_inventory(project, path: str | Path) -> Path:
     """Write the synthesis workbook. Returns where it went."""
     path = Path(path)
@@ -213,6 +242,8 @@ def write_graded_inventory(project, path: str | Path) -> Path:
     _votes_sheet(book.create_sheet("Votes"), project)
     _codebook_sheet(book.create_sheet("Codebook"), project)
     _mapping_sheet(book.create_sheet("Mapping"), project)
+    if project.db.scalar("SELECT COUNT(*) FROM direction_link"):
+        _direction_sheet(book.create_sheet("By direction"), project)
     _sensitivity_sheet(book.create_sheet("Sensitivity"), project)
     _contradictions_sheet(book.create_sheet("Contradictions"), project)
     book.save(path)

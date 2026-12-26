@@ -255,6 +255,28 @@ def _what_was_run(project) -> dict[str, bool]:
     }
 
 
+def _direction_count(db) -> str:
+    """What the count by direction did, when the reviewer made it."""
+    from ..synthesis import DirectionRules
+
+    judged = db.query(
+        "SELECT verdict FROM direction_link WHERE analysis = 'all' AND verdict <> 'too few'")
+    if not db.scalar("SELECT COUNT(*) FROM direction_link"):
+        return ""
+    consistent = sum(r["verdict"] == "consistent" for r in judged)
+    left_out = [r["name"] for r in db.query(
+        "SELECT name FROM construct WHERE no_single_direction = 1 ORDER BY name")]
+    return (
+        " The links were also counted by direction of effect, using "
+        "non-significant results as well: such a result took the sign of its "
+        "reported coefficient or difference in means, and had no direction "
+        "where neither was reported. " + DirectionRules().describe()
+        + f" {len(judged)} link(s) had enough samples and {consistent} were consistent."
+        + (f" {' and '.join(left_out)} were left out of this count because they "
+           "group unlike variables." if left_out else "")
+    )
+
+
 def _codebook_origin(project) -> str:
     """Where the constructs came from, in a sentence a journal will want.
 
@@ -497,6 +519,7 @@ def _paragraphs(project) -> list[tuple[str, str]]:
                 "link that changed sign or grade is reported."
                 if n_sensitivity else ""
             )
+            + _direction_count(db)
         ))
 
     if ran["framework"]:

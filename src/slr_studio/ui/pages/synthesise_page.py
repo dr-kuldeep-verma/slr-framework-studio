@@ -58,6 +58,7 @@ class SynthesisePage(StagePage):
         self._contestable: list[dict] = []
         self._links: list[dict] = []
         self._graded: list[dict] = []
+        self._oriented: list[dict] = []
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
@@ -195,6 +196,12 @@ class SynthesisePage(StagePage):
         self.orientation_button = QPushButton("Set orientation…")
         self.orientation_button.clicked.connect(self._set_orientation)
         row.addWidget(self.orientation_button)
+        self.single_button = QPushButton("No single direction")
+        self.single_button.setToolTip(
+            "For a construct that groups unlike things, such as age, gender and "
+            "income. Count by direction then leaves it out. Press again to undo.")
+        self.single_button.clicked.connect(self._toggle_single_direction)
+        row.addWidget(self.single_button)
         row.addStretch(1)
         self.harmonise_button = QPushButton("Harmonise the directions")
         self.harmonise_button.clicked.connect(self._harmonise)
@@ -202,7 +209,8 @@ class SynthesisePage(StagePage):
         layout.addLayout(row)
 
         self.orientation_table = SimpleTable(
-            ["Construct", "Reference orientation", "Set by"], stretch_columns=[1]
+            ["Construct", "Reference orientation", "Set by", "Count by direction"],
+            stretch_columns=[1]
         )
         self.orientation_table.fit_to_rows(8)
         layout.addWidget(self.orientation_table)
@@ -273,6 +281,12 @@ class SynthesisePage(StagePage):
         self.grade_button = QPushButton("Count and grade")
         self.grade_button.clicked.connect(self._grade)
         row.addWidget(self.grade_button)
+        self.direction_button = QPushButton("Count by direction")
+        self.direction_button.setToolTip(
+            "Counts which way each study points, whether or not its result is "
+            "significant. No AI is used.")
+        self.direction_button.clicked.connect(self._count_directions)
+        row.addWidget(self.direction_button)
         self.override_button = QPushButton("Change this grade…")
         self.override_button.clicked.connect(self._override_grade)
         row.addWidget(self.override_button)
@@ -293,7 +307,21 @@ class SynthesisePage(StagePage):
              "Countries", "Agreement (95% CI)", "Sign test", "Why"],
             stretch_columns=[0, 10],
         )
+        self.inventory_table.setMinimumHeight(220)
         layout.addWidget(self.inventory_table, 1)
+
+        layout.addWidget(section_label("By direction of effect"))
+        self.direction_label = _hint(
+            "Press Count by direction to see which way the studies point for each link."
+        )
+        layout.addWidget(self.direction_label)
+        self.direction_table = SimpleTable(
+            ["Link", "Samples", "Positive", "Negative", "No clear direction",
+             "Agree", "Sign test", "Median β", "Without high concern (+/−/unclear)", "Verdict"],
+            stretch_columns=[0],
+        )
+        self.direction_table.setMinimumHeight(260)
+        layout.addWidget(self.direction_table, 1)
         return page
 
     def _build_sensitivity_tab(self) -> QWidget:
@@ -598,6 +626,17 @@ class SynthesisePage(StagePage):
             return
         self.refresh()
 
+    def _toggle_single_direction(self) -> None:
+        row = self.orientation_table.currentRow()
+        if row < 0 or row >= len(self._oriented):
+            QMessageBox.information(
+                self, "Nothing selected", "Choose a construct in the table first.")
+            return
+        construct = self._oriented[row]
+        self._engine().set_single_direction(
+            construct["id"], bool(construct["no_single_direction"]))
+        self.refresh()
+
     def _harmonise(self) -> None:
         engine = self._engine()
         try:
@@ -639,6 +678,9 @@ class SynthesisePage(StagePage):
 
     def _grade(self) -> None:
         self._run_step(self._engine().grade, title="Count and grade")
+
+    def _count_directions(self) -> None:
+        self._run_step(self._engine().count_directions, title="Count by direction")
 
     def _override_grade(self) -> None:
         row = self.inventory_table.currentRow()
@@ -769,6 +811,7 @@ class SynthesisePage(StagePage):
         self._fill_orientation(engine)
         self._fill_datasets()
         self._fill_inventory(engine)
+        self._fill_directions(engine)
         self._fill_sensitivity(engine)
         self._fill_contradictions(engine)
 
@@ -840,12 +883,14 @@ class SynthesisePage(StagePage):
         )
 
     def _fill_orientation(self, engine: SynthesisEngine) -> None:
+        self._oriented = [row for row in self._constructs
+                          if row["status"] == "approved" and not row["is_residual"]]
         self.orientation_table.fill(
             [
                 [row["name"], row["orientation"] or "— not set —",
-                 row["orientation_set_by"] or ""]
-                for row in self._constructs
-                if row["status"] == "approved" and not row["is_residual"]
+                 row["orientation_set_by"] or "",
+                 "left out" if row["no_single_direction"] else "counted"]
+                for row in self._oriented
             ]
         )
         self.flip_table.fill(
@@ -908,6 +953,33 @@ class SynthesisePage(StagePage):
                 for row in self._graded
             ]
         )
+
+    def _fill_directions(self, engine: SynthesisEngine) -> None:
+        links = engine.direction_links()
+        lower = {r["link_key"]: r for r in engine.direction_links("no_high_concern")}
+        judged = [r for r in links if r["verdict"] != "too few"]
+        kept = sum(r["verdict"] == "consistent" for r in judged)
+        if links:
+            self.direction_label.setText(
+                f"{n_of(len(judged), 'link')} tested in at least "
+                f"{engine.settings.direction.min_samples} samples: {kept} consistent, "
+                f"{len(judged) - kept} contested. {engine.settings.direction.describe()}")
+
+        def split(row) -> str:
+            return "—" if row is None else (
+                f"{row['n_positive']}/{row['n_negative']}/{row['n_unclear']}")
+
+        self.direction_table.fill([
+            [
+                row["link_key"], row["n_samples"], row["n_positive"], row["n_negative"],
+                row["n_unclear"], f"{row['share']:.0%}",
+                "—" if row["sign_p"] is None else (
+                    "p < 0.001" if row["sign_p"] < 0.001 else f"p = {row['sign_p']:.3f}"),
+                "—" if row["median_beta"] is None else f"{row['median_beta']:.2f}",
+                split(lower.get(row["link_key"])), row["verdict"],
+            ]
+            for row in links
+        ])
 
     def _fill_sensitivity(self, engine: SynthesisEngine) -> None:
         self.sensitivity_table.fill(

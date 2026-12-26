@@ -15,11 +15,14 @@ from .engine import (
     SynthesisSettings,
     link_key,
 )
+from .direction import DirectionLink, DirectionRules, count_links, effect_sign
 from .grading import GRADES, GradedLink, GradingRules, Vote, grade_link
 from .linkage import score_shared_dataset
 from .stats import Interval, SignTest, sign_test, wilson_interval
 
 __all__ = [
+    "DirectionLink",
+    "DirectionRules",
     "GRADES",
     "GradedLink",
     "GradingRules",
@@ -31,6 +34,8 @@ __all__ = [
     "SynthesisError",
     "SynthesisSettings",
     "Vote",
+    "count_links",
+    "effect_sign",
     "grade_link",
     "link_key",
     "score_shared_dataset",

@@ -40,6 +40,7 @@ from ..ai.base import RateLimitError, ResponseFormatError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from ..importers.normalise import normalise_title
+from .direction import DirectionRules, Result, coefficient, count_links, effect_sign
 from .grading import GradedLink, GradingRules, Vote, grade_link
 from .linkage import score_shared_dataset
 from .prompts import (
@@ -112,6 +113,7 @@ class SynthesisSettings:
     #: And at least this to be proposed to the human at all.
     linkage_propose_above: float = 0.55
     grading: GradingRules = field(default_factory=GradingRules)
+    direction: DirectionRules = field(default_factory=DirectionRules)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1192,6 +1194,8 @@ class SynthesisEngine:
             "n_no_direction": 0,
         }
         with self.db.transaction():
+            # Counted from the directions being replaced.
+            self.db.execute("DELETE FROM direction_link")
             self.db.execute(
                 "DELETE FROM harmonised_relationship WHERE relationship_id IN "
                 "(SELECT id FROM relationship WHERE coder_role = 'ai')"
@@ -1552,6 +1556,7 @@ class SynthesisEngine:
             groups.setdefault(find(record_id), []).append(record_id)
 
         with self.db.transaction():
+            self.db.execute("DELETE FROM direction_link")
             # The votes were counted on the datasets being replaced.
             stale = self.db.execute("DELETE FROM link_vote").rowcount
             self.db.execute("UPDATE harmonised_relationship SET dataset_id = NULL")
@@ -1895,6 +1900,173 @@ class SynthesisEngine:
             "synthesise", "graded_link", graded_link_id, "grade",
             before["grade"], grade, reason=reason, actor=actor,
         )
+
+    # =====================================================================
+    # 6b. counting by direction of effect
+    # =====================================================================
+
+    #: The main count and two checks on it. Each is the same rule over
+    #: different studies.
+    DIRECTION_ANALYSES = {
+        "all": "Every included study",
+        "no_high_concern": "Without studies of high methodological concern",
+        "late_exclusions_back": "With the studies excluded after extraction put back",
+    }
+
+    def set_single_direction(
+        self, construct_id: int, single: bool, *, actor: str | None = None
+    ) -> None:
+        """Say whether "more" of a construct means one thing.
+
+        A construct such as traveller profile holds age, gender and income
+        together. Its links can be graded, but counting which way they point
+        would add up unlike things, so the direction count leaves them out.
+        """
+        self.db.execute(
+            "UPDATE construct SET no_single_direction = ? WHERE id = ?",
+            (int(not single), construct_id),
+        )
+        self.audit.log(
+            "synthesise", "single_direction_set", actor=actor or self.audit.actor,
+            entity="construct", entity_id=construct_id, detail={"single": single},
+        )
+
+    def _direction_results(self, analysis: str) -> list[Result]:
+        rows = [dict(r) for r in self.db.query(
+            "SELECT h.dataset_id, h.flipped, h.direction, h.predictor_construct AS p, "
+            "       h.outcome_construct AS o, rel.direction AS reported, rel.strength, "
+            "       rel.statistic, rel.relationship_type, ex.design_family, "
+            "       ex.appraisal_concern "
+            "FROM harmonised_relationship h "
+            "JOIN relationship rel ON rel.id = h.relationship_id "
+            "LEFT JOIN report_extraction ex "
+            "  ON ex.record_id = h.record_id AND ex.coder_role = 'ai' "
+            "WHERE h.counts = 1 AND h.dataset_id IS NOT NULL")]
+        if analysis == "no_high_concern":
+            rows = [r for r in rows if r["appraisal_concern"] != "high"]
+        elif analysis == "late_exclusions_back":
+            rows += self._set_aside_rows()
+        skip = {r["id"] for r in self.db.query(
+            "SELECT id FROM construct WHERE no_single_direction = 1")}
+        out = []
+        for row in rows:
+            if (row["relationship_type"] in ("mediation", "moderation") or row["p"] == row["o"]
+                    or {row["p"], row["o"]} & skip):
+                continue
+            clear = row["direction"] in ("positive", "negative")
+            turn = -1 if row["flipped"] else 1
+            if clear:
+                sign = 1 if row["direction"] == "positive" else -1
+            else:
+                sign = effect_sign(row["strength"], row["statistic"])
+                sign = None if sign is None else sign * turn
+            beta = None
+            if (row["relationship_type"] in ("association", "prediction")
+                    and row["design_family"] not in
+                    ("randomised_experiment", "quasi_experiment", "qualitative")):
+                beta = coefficient(row["strength"])
+                beta = None if beta is None else beta * turn
+            out.append(Result((row["p"], row["o"]), row["dataset_id"], sign, clear, beta))
+        return out
+
+    def _set_aside_rows(self) -> list[dict[str, Any]]:
+        """The findings of studies excluded after extraction, put in line with the rest."""
+        mappings = {
+            (r["label_norm"], r["role"]): r
+            for r in self.db.query(
+                "SELECT m.*, c.name AS construct_name, c.orientation, c.is_residual "
+                "FROM label_mapping m LEFT JOIN construct c ON c.id = m.construct_id")
+        }
+        members = {r["record_id"]: r["dataset_id"]
+                   for r in self.db.query("SELECT record_id, dataset_id FROM dataset_member")}
+        shared: dict[int, int] = {}
+        for link in self.db.query(
+                "SELECT record_a, record_b FROM dataset_link WHERE status = 'confirmed'"):
+            for one, other in ((link["record_a"], link["record_b"]),
+                               (link["record_b"], link["record_a"])):
+                if one not in members and other in members:
+                    shared[one] = members[other]
+        rows = []
+        for aside in self.db.query("SELECT record_id, rows FROM set_aside_extraction"):
+            kept = json.loads(aside["rows"])
+            study = next(iter(kept.get("report_extraction") or []), {})
+            if (study.get("design_family") or "") in NON_VOTING_FAMILIES:
+                continue
+            for rel in kept.get("relationship") or []:
+                if rel["coder_role"] != "ai" or rel["direction"] == "unclear":
+                    continue
+                ends = [mappings.get((normalise_title(rel[f"{role}_label"]), role))
+                        for role in ("predictor", "outcome")]
+                if any(e is None or e["construct_id"] is None or e["is_residual"] for e in ends):
+                    continue
+                flipped = sum(self._runs_against(rel[f"{role}_label"], e) for role, e in
+                              zip(("predictor", "outcome"), ends)) % 2
+                rows.append({
+                    "dataset_id": shared.get(aside["record_id"], -aside["record_id"]),
+                    "flipped": flipped,
+                    "direction": _flip(rel["direction"]) if flipped else rel["direction"],
+                    "p": ends[0]["construct_id"], "o": ends[1]["construct_id"],
+                    "reported": rel["direction"], "strength": rel["strength"],
+                    "statistic": rel["statistic"],
+                    "relationship_type": rel["relationship_type"],
+                    "design_family": study.get("design_family"),
+                    "appraisal_concern": study.get("appraisal_concern"),
+                })
+        return rows
+
+    def count_directions(self, *, actor: str | None = None) -> StepOutcome:
+        """Count which way each sample points, for every link and both checks."""
+        actor = actor or self.audit.actor
+        self._require_codebook()
+        if not self.db.query_one("SELECT 1 FROM harmonised_relationship WHERE counts = 1"):
+            raise SynthesisError(
+                "Nothing has been harmonised yet. Press Harmonise the directions first.")
+        if not self.db.query_one("SELECT 1 FROM dataset"):
+            raise SynthesisError(
+                "The datasets have not been built yet. Press Build the datasets first.")
+        run_id, baseline = self._start_run("grade")
+        outcome = StepOutcome(run_id=run_id, step="direction")
+        names = {r["id"]: r["name"] for r in self.db.query("SELECT id, name FROM construct")}
+        rules = self.settings.direction
+        has_late = self.db.scalar("SELECT COUNT(*) FROM set_aside_extraction")
+        with self.db.transaction():
+            self.db.execute("DELETE FROM direction_link")
+            for analysis in self.DIRECTION_ANALYSES:
+                if analysis == "late_exclusions_back" and not has_late:
+                    continue
+                for link in count_links(self._direction_results(analysis), rules).values():
+                    self.db.insert("direction_link", {
+                        "run_id": run_id, "analysis": analysis,
+                        "link_key": link_key(names[link.link[0]], names[link.link[1]]),
+                        "predictor_construct": link.link[0], "outcome_construct": link.link[1],
+                        "n_samples": link.n, "n_positive": link.n_positive,
+                        "n_negative": link.n_negative, "n_unclear": link.n_unclear,
+                        "n_clear_positive": link.n_clear_positive,
+                        "n_clear_negative": link.n_clear_negative,
+                        "share": link.share, "sign_p": link.sign_p,
+                        "median_beta": link.median_beta, "verdict": link.verdict,
+                        "created_at": utc_now(),
+                    })
+        unsettled = [r for r in self._direction_results("all") if not r.clear]
+        main = self.direction_links()
+        judged = [r for r in main if r["verdict"] != "too few"]
+        kept = [r for r in judged if r["verdict"] == "consistent"]
+        outcome.counts = {
+            "n_links": len(main), "n_judged": len(judged), "n_consistent": len(kept),
+            "n_not_significant": len(unsettled),
+            "n_sign_read": sum(r.sign is not None for r in unsettled),
+        }
+        outcome.messages.append(
+            f"{len(judged)} links were tested in at least {rules.min_samples} samples. "
+            f"{len(kept)} are consistent and {len(judged) - len(kept)} contested. "
+            + rules.describe())
+        return self._finish_run(outcome, baseline, actor)
+
+    def direction_links(self, analysis: str = "all") -> list[dict[str, Any]]:
+        """The links with the most samples first."""
+        return [dict(r) for r in self.db.query(
+            "SELECT * FROM direction_link WHERE analysis = ? "
+            "ORDER BY n_samples DESC, link_key", (analysis,))]
 
     # =====================================================================
     # 7a. sensitivity analyses
