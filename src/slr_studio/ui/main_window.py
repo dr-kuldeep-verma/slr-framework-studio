@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from .. import __app_name__, __author__, __source_url__, __version__
 from ..core.project import Project, ProjectError
+from .feedback import Feedback
 from .scrolling import make_scrollable
 from .widgets import n_of
 from .pages import (
@@ -288,6 +289,7 @@ class MainWindow(QMainWindow):
         self.counts_label = QLabel("No project open")
         self.statusBar().addPermanentWidget(self.counts_label)
         self.statusBar().showMessage(f"{__app_name__} {__version__}")
+        self.feedback = Feedback(self)
         self.nav.setCurrentRow(0)
         self._set_project(None)
 
@@ -884,6 +886,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.assistant.wait()
+        self.feedback.connection.stop()
         if self.project is not None:
             self.project.close()
         super().closeEvent(event)

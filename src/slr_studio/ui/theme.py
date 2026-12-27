@@ -242,6 +242,8 @@ QPushButton#primary {{
 }}
 QPushButton#primary:hover {{ background: {accent_hover}; border-color: {accent_hover}; }}
 QPushButton#primary:pressed {{ background: {accent_pressed}; }}
+QPushButton[lit="true"] {{ background: {accent_wash}; border-color: {accent}; color: {accent_text}; }}
+QPushButton#primary[lit="true"] {{ background: {accent_pressed}; border-color: {accent_wash}; color: #ffffff; }}
 QPushButton#primary:disabled {{
     background: {sunken};
     border-color: {border};
@@ -330,6 +332,16 @@ QProgressBar {{
 }}
 /* Pale, because the text is drawn across it and has to stay readable. */
 QProgressBar::chunk {{ background: #a8cdfb; border-radius: 4px; }}
+
+/* -- notices over the top of a window ---------------------------------- */
+
+QFrame#notice {{ background: {surface}; border: 1px solid {accent}; border-radius: 12px; }}
+QFrame#notice[kind="lost"] {{ background: {warning_wash}; border-color: {warning}; }}
+QFrame#notice[kind="back"] {{ border-color: {success}; }}
+QLabel#noticeText {{ font-weight: 600; background: transparent; }}
+QFrame#notice[kind="lost"] QLabel#noticeText {{ color: {warning}; }}
+QFrame#notice[kind="back"] QLabel#noticeText {{ color: {success}; }}
+QLabel#offlineLabel {{ color: {warning}; font-weight: 600; }}
 
 /* -- tables ------------------------------------------------------------ */
 

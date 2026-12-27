@@ -26,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..core.db import utc_now
 from ..core.hashing import canonical_json, sha256_text
+from . import connection
 from .base import (
     TEMPERATURE_NOT_SENT,
     AIError,
@@ -276,7 +277,7 @@ class AIClient:
         """
         for wait in (10, 20, 30, 60, 60, None):
             try:
-                return self.provider.complete(
+                response = self.provider.complete(
                     system=system,
                     user=prompt,
                     max_tokens=max_tokens,
@@ -285,7 +286,12 @@ class AIClient:
             except ConnectionLostError:
                 if wait is None:
                     raise
+                connection.report(False)
                 self._sleep(float(wait))
+            else:
+                if not connection.reached:
+                    connection.report(True)
+                return response
 
     def _call_with_retries(self, system: str, user: str, schema: type[T], max_tokens: int):
         last_error: Exception | None = None

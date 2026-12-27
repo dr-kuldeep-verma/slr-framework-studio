@@ -7,12 +7,25 @@ long-running call goes through :class:`Task`, which reports back with signals.
 
 from __future__ import annotations
 
+import itertools
 import traceback
 from typing import Any, Callable
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal
 
-__all__ = ["Task"]
+__all__ = ["Activity", "Task", "activity"]
+
+
+class Activity(QObject):
+    """Which background work is running, for the window to show."""
+
+    began = Signal(int, str)
+    moved = Signal(int, int, int)
+    ended = Signal(int)
+
+
+activity = Activity()
+_numbers = itertools.count(1)
 
 
 class Task(QThread):
@@ -37,6 +50,15 @@ class Task(QThread):
             self.progressed.connect(callback)
             kwargs["on_progress"] = self._report
         self._kwargs = kwargs
+        #: What to call this work on screen, when no button names it.
+        self.label = ""
+        self._key = key = next(_numbers)
+        self.progressed.connect(lambda done, total, _m: activity.moved.emit(key, done, total))
+        self.finished.connect(lambda: activity.ended.emit(key))
+
+    def start(self, *args: Any) -> None:
+        activity.began.emit(self._key, self.label)
+        super().start(*args)
 
     def _report(self, done: int, total: int, message: str = "") -> None:
         self.progressed.emit(int(done), int(total), str(message))

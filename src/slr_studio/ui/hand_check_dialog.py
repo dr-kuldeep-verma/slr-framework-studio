@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from ..extraction import ANSWERS, HandCheck
 from ..extraction.engine import ExtractionError
+from ..fulltext.marks import QuoteMarks, find_marks
 from .widgets import n_of
 
 __all__ = ["HandCheckDialog"]
@@ -40,6 +41,8 @@ class HandCheckDialog(QDialog):
         self._fit = True  # the page fills the width until A− or A+ is used
         self._pdf = None
         self._pdf_path = None
+        self._marks = QuoteMarks()
+        self._marks_page = 0
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_start())
         self.stack.addWidget(self._build_check())
@@ -183,7 +186,11 @@ class HandCheckDialog(QDialog):
             f"<p><b>Ask yourself</b></p>{_HELP}")
         self._show_progress()
         self._open_document(item)
-        self._show_page(int(item["page"] or 1))
+        self._marks, self._marks_page = QuoteMarks(), int(item["page"] or 1)
+        if self._pdf is not None:
+            self._marks_page, self._marks = find_marks(
+                self._pdf, item["quote"], self._marks_page)
+        self._show_page(self._marks_page)
 
     def _show_progress(self) -> None:
         r = self.check.result()
@@ -256,13 +263,7 @@ class HandCheckDialog(QDialog):
             room = self.scroll.viewport().width() - 8
             self._zoom = max(0.8, min(4.0, room / page.rect.width))
         item = self._items[self._row]
-        marks = []
-        if self._page == item["page"]:
-            words = item["quote"].split()
-            for size in (len(words), 8, 5, 3):
-                marks = page.search_for(" ".join(words[:size]))
-                if marks:
-                    break
+        marks = self._marks.boxes if self._page == self._marks_page else []
         picture = page.get_pixmap(matrix=pymupdf.Matrix(self._zoom, self._zoom), alpha=False)
         image = QImage(picture.samples, picture.width, picture.height, picture.stride,
                        QImage.Format.Format_RGB888).copy()
@@ -270,20 +271,30 @@ class HandCheckDialog(QDialog):
             from PySide6.QtGui import QColor, QPainter
 
             painter = QPainter(image)
-            for rect in marks:
-                rect = rect * page.rotation_matrix
+            for box in marks:
+                rect = pymupdf.Rect(box) * page.rotation_matrix
                 painter.fillRect(int(rect.x0 * self._zoom), int(rect.y0 * self._zoom),
                                  int(rect.width * self._zoom), int(rect.height * self._zoom),
                                  QColor(255, 214, 0, 90))
             painter.end()
         self.page_view.setPixmap(QPixmap.fromImage(image))
         self.page_label.setText(f"PDF page {self._page} of {self._pdf.page_count}"
-                                + (" · quotation marked" if marks else ""))
-        top = int(marks[0].y0 * self._zoom) - 220 if marks else 0
+                                + self._say_marks(bool(marks)))
+        # A passage may run into the next column, which starts higher up.
+        first = pymupdf.Rect(marks[0]) * page.rotation_matrix if marks else None
+        top = int(first.y0 * self._zoom) - 220 if first else 0
         # The scroll area learns the new page's height on the next pass.
         QTimer.singleShot(0, self, lambda: self.scroll.verticalScrollBar().setValue(max(0, top)))
-        if self._page == item["page"]:
+        if self._page in (item["page"], self._marks_page):
             self.check.page_seen(item["id"])
+
+    def _say_marks(self, here: bool) -> str:
+        if here:
+            return (" · quotation marked" if self._marks.exact
+                    else " · closest passage marked")
+        if self._marks.boxes:
+            return f" · the quotation is on page {self._marks_page}"
+        return " · the quotation was not found in this PDF"
 
     def _turn(self, step: int) -> None:
         self._show_page(self._page + step)

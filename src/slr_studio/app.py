@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow()
     instance.bring_forward_on_request(window)
     window.show()
+    window.feedback.connection.watch_system()
     splash.finish(window)
     set_window_relaunch(int(window.winId()))
     from PySide6.QtCore import QTimer

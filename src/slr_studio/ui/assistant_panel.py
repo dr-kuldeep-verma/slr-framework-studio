@@ -213,6 +213,7 @@ class AssistantPanel(QDockWidget):
 
         self.send_button.setEnabled(False)
         task = Task(session.ask, question, current_page=self._page)
+        task.label = "Asking the assistant"
 
         def done(answer) -> None:
             self._remove(thinking)
