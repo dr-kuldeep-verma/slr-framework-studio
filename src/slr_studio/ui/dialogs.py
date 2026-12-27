@@ -37,6 +37,7 @@ __all__ = [
     "ModelSettingsDialog",
     "ProtocolDialog",
     "CostDialog",
+    "ExtractionGuideDialog",
     "FrameworkDialog",
     "NewCodesDialog",
     "confirm_cost",
@@ -1228,6 +1229,58 @@ class ProtocolDialog(QDialog):
                 "An amendment is recorded with its reason. Say briefly why the "
                 "protocol changed.",
             )
+            return
+        super().accept()
+
+
+class ExtractionGuideDialog(QDialog):
+    """This review's own rules and questions for the extraction."""
+
+    def __init__(self, guide: str, questions: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Extraction guide")
+        self.setMinimumSize(760, 620)
+        layout = QVBoxLayout(self)
+
+        intro = QLabel(
+            "The app already tells the model how to record designs, findings and "
+            "quotations. Add what is special to your review: what counts as a "
+            "finding, how to label it, and how to judge study quality."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.guide_edit = QPlainTextEdit(guide)
+        layout.addWidget(self.guide_edit, 3)
+
+        label = QLabel(
+            "Your own questions about each study, one to a line, as name: what to "
+            "record. Each becomes a column in the extraction matrix."
+        )
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        self.questions_edit = QPlainTextEdit(questions)
+        self.questions_edit.setPlaceholderText(
+            "Travel stage: inspiration, planning, booking, on the trip or after it")
+        layout.addWidget(self.questions_edit, 1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        make_scrollable(self)
+
+    def values(self) -> tuple[str, str]:
+        return (self.guide_edit.toPlainText().strip(),
+                self.questions_edit.toPlainText().strip())
+
+    def accept(self) -> None:
+        from ..extraction import ExtractionError, read_own_fields
+
+        try:
+            read_own_fields(self.questions_edit.toPlainText())
+        except ExtractionError as exc:
+            QMessageBox.warning(self, "Check your questions", str(exc))
             return
         super().accept()
 

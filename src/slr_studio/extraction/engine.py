@@ -18,9 +18,11 @@ relationship quietly discarded is a relationship nobody can argue about.
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..ai.base import ResponseFormatError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
 from ..core.db import utc_now
 from ..fulltext.condense import condense_pages
@@ -66,8 +68,14 @@ class ExtractionError(RuntimeError):
 
 @dataclass
 class ExtractionSettings:
-    max_tokens: int = 2400
-    max_report_chars: int = 70_000
+    #: Room for some thirty findings with their quotations.
+    max_tokens: int = 12_000
+    #: Reports read at the same time. The answers are stored one by one, in
+    #: record order, whichever comes back first.
+    at_once: int = 1
+    #: Long enough for whole articles: a results section left out of the
+    #: prompt is a finding nobody is told is missing.
+    max_report_chars: int = 200_000
     head_pages: int = 8
     budget_usd: float | None = None
     #: Re-derive every relationship's direction from its quotation.
@@ -84,6 +92,7 @@ class ExtractionSettings:
         return {
             "max_tokens": self.max_tokens,
             "max_report_chars": self.max_report_chars,
+            "at_once": self.at_once,
             "head_pages": self.head_pages,
             "budget_usd": self.budget_usd,
             "verify_directions": self.verify_directions,
@@ -168,10 +177,21 @@ class ExtractionEngine:
             )
         ]
 
+    def late_records(self) -> list[dict[str, Any]]:
+        """Excluded after extraction, and waiting to be read again with the rest."""
+        return [
+            dict(r) | {"late": True}
+            for r in self.db.query(
+                f"SELECT {_RECORD_COLUMNS} FROM record WHERE active = 1 AND id IN "
+                "(SELECT record_id FROM set_aside_extraction WHERE rows = '{}') "
+                "AND id NOT IN (SELECT record_id FROM fulltext_status "
+                "               WHERE decision = 'include') ORDER BY id")
+        ]
+
     def pending_records(self) -> list[dict[str, Any]]:
         return [
             record
-            for record in self.included_records()
+            for record in self.included_records() + self.late_records()
             if not self.db.query_one(
                 "SELECT 1 FROM report_extraction WHERE record_id = ? "
                 "AND coder_role = 'ai'",
@@ -212,17 +232,21 @@ class ExtractionEngine:
 
     def _system(self) -> str:
         protocol_text, _ = self._protocol()
+        from .again import read_own_fields
+
         info = self.project.info()
         return extraction_system(
             protocol_text,
             DESIGN_FAMILIES,
             framework_stages=info.get("research_questions") or [],
+            guide=info.get("extraction_guide") or "",
+            questions=read_own_fields(info.get("extraction_questions") or ""),
         )
 
     # -- estimating --------------------------------------------------------
 
-    def estimate(self) -> CostEstimate:
-        records = self.pending_records()
+    def estimate(self, limit: int | None = None) -> CostEstimate:
+        records = self.pending_records()[:limit]
         system = self._system()
         prompts = []
         for record in records:
@@ -233,7 +257,7 @@ class ExtractionEngine:
             )
             prompts.append((system, extraction_user(record, text)))
         estimate = self.client.estimate(
-            prompts, schema=ExtractionAnswer, expected_completion_tokens=900
+            prompts, schema=ExtractionAnswer, expected_completion_tokens=3500
         )
         if self.settings.verify_directions:
             estimate.notes.append(
@@ -277,23 +301,58 @@ class ExtractionEngine:
         )
         outcome = ExtractionOutcome(run_id=run_id, n_records=len(records))
 
-        for index, record in enumerate(records, start=1):
-            if should_stop is not None and should_stop():
-                outcome.status = "paused"
-                outcome.messages.append(
-                    f"Paused after {outcome.n_done} of {len(records)} reports. "
-                    "Nothing already extracted will be asked again."
-                )
-                break
-            try:
-                self._extract_one(run_id, record, system, outcome, actor)
-            except BudgetExceeded as exc:
-                outcome.status = "paused"
-                outcome.messages.append(str(exc))
-                break
-            outcome.n_done = index
-            if on_progress:
-                on_progress(index, len(records), f"Extracted {index} of {len(records)}")
+        at_once = max(1, self.settings.at_once) if self.client.can_ask_together() else 1
+        pool = ThreadPoolExecutor(at_once, "extract") if at_once > 1 else None
+        #: Asked and not yet stored, by record id.
+        asked: dict[int, Future | None] = {}
+        unusable = in_a_row = 0
+        stopping = False
+        try:
+            for index, record in enumerate(records):
+                stopping = stopping or (should_stop is not None and should_stop())
+                if stopping and record["id"] not in asked:
+                    # Reports already being read were waited for and stored:
+                    # their use of the plan is spent either way.
+                    outcome.status = "paused"
+                    outcome.messages.append(
+                        f"Paused after {outcome.n_done} of {len(records)} reports. "
+                        "Nothing already extracted will be asked again."
+                    )
+                    break
+                if pool is not None and not stopping:
+                    for ahead in records[index:index + at_once]:
+                        if ahead["id"] not in asked:
+                            asked[ahead["id"]] = self._start_one(pool, ahead, system)
+                try:
+                    self._read_one(run_id, record, system, outcome, actor, asked.get(record["id"]))
+                    in_a_row = 0
+                    outcome.n_done += 1
+                except BudgetExceeded as exc:
+                    outcome.status = "paused"
+                    outcome.messages.append(str(exc))
+                    break
+                except ResponseFormatError:
+                    # One report the model cannot answer should not end a run
+                    # of hours. It stays among those still to extract. Several
+                    # in a row mean something else is wrong.
+                    unusable += 1
+                    in_a_row += 1
+                    if in_a_row == 3 or len(records) == 1:
+                        raise
+                except Exception:
+                    self._keep_finished(
+                        run_id, records[index + 1:], system, outcome, actor, asked)
+                    raise
+                if on_progress:
+                    on_progress(index + 1, len(records), f"Extracted {outcome.n_done} "
+                                f"of {len(records)}")
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=False, cancel_futures=True)
+        if unusable:
+            outcome.messages.append(
+                f"{unusable} report(s) gave no usable answer and are still to "
+                "extract. Run the step again to retry them.")
 
         outcome.n_calls = self.client.n_calls - baseline[0]
         outcome.n_cached = self.client.n_cached - baseline[1]
@@ -327,6 +386,39 @@ class ExtractionEngine:
         )
         return outcome
 
+    def _user_prompt(self, record: dict[str, Any], pages: list[dict[str, Any]]) -> str:
+        report_text, _ = render_report(
+            self._sent(pages),
+            max_chars=self.settings.max_report_chars,
+            head_pages=self.settings.head_pages,
+        )
+        return extraction_user(record, report_text)
+
+    def _start_one(self, pool, record: dict[str, Any], system: str) -> Future | None:
+        return self.client.start(
+            pool, system=system, user=self._user_prompt(record, self._pages(record["id"])),
+            schema=ExtractionAnswer, max_tokens=self.settings.max_tokens)
+
+    def _read_one(self, run_id, record, system, outcome, actor, started) -> None:
+        self._extract_one(run_id, record, system, outcome, actor, started)
+        if record.get("late"):
+            from ..fulltext.engine import set_aside
+
+            with self.db.transaction():
+                set_aside(self.db, record["id"])
+
+    def _keep_finished(self, run_id, records, system, outcome, actor, asked) -> None:
+        """Store the answers that had come back when another report failed."""
+        for record in records:
+            started = asked.get(record["id"])
+            if started is None or not started.done() or started.exception() is not None:
+                continue
+            try:
+                self._read_one(run_id, record, system, outcome, actor, started)
+                outcome.n_done += 1
+            except Exception:
+                return
+
     def _extract_one(
         self,
         run_id: int,
@@ -334,22 +426,19 @@ class ExtractionEngine:
         system: str,
         outcome: ExtractionOutcome,
         actor: str,
+        started: Future | None = None,
     ) -> None:
         record_id = record["id"]
         pages = self._pages(record_id)
-        report_text, _ = render_report(
-            self._sent(pages),
-            max_chars=self.settings.max_report_chars,
-            head_pages=self.settings.head_pages,
-        )
         result = self.client.ask(
             "extract:report",
             system=system,
-            user=extraction_user(record, report_text),
+            user=self._user_prompt(record, pages),
             schema=ExtractionAnswer,
             entity="record",
             entity_id=record_id,
             max_tokens=self.settings.max_tokens,
+            started=started,
         )
         answer: ExtractionAnswer = result.value
         page_objects = [PdfPage(page_no=p["page_no"], text=p["text"]) for p in pages]
@@ -457,6 +546,7 @@ class ExtractionEngine:
                 [t.model_dump() for t in report.theories], ensure_ascii=False
             ),
             "framework_stages": json.dumps(report.framework_stages, ensure_ascii=False),
+            "own_answers": json.dumps(report.own_answers, ensure_ascii=False),
             "key_findings": report.key_findings,
             "limitations": report.limitations,
             "appraisal_instrument": report.appraisal_instrument,

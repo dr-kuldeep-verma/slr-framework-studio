@@ -40,8 +40,9 @@ __license__ = "AGPL-3.0-or-later"
 #: theory those a priori constructs are drawn from. v12 adds the manuscript
 #: and lets a label mapping say outright that a label runs backwards. v13
 #: sets aside the extraction of a report that is excluded later. v14 adds the
-#: hand check. v15 adds the count by direction of effect.
-SCHEMA_VERSION = 15
+#: hand check. v15 adds the count by direction of effect. v16 adds the
+#: extraction guide and the reviewer's own questions.
+SCHEMA_VERSION = 16
 
 #: The ordered workflow. The UI navigator and the audit log both use these keys.
 STAGES = (

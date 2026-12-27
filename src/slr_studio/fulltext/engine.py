@@ -128,6 +128,38 @@ class FullTextOutcome:
 _RECORD_COLUMNS = "id, title, abstract, year, journal, doc_type, language, authors"
 
 
+def set_aside(db, record_id: int) -> None:
+    """Take a report's extraction out of everything that counts it.
+
+    The synthesis, the gaps and the exports all read the extraction
+    tables. A study excluded after it was extracted has to leave them, or
+    it would go on voting. Its rows are kept in full and come back if the
+    report is included again.
+    """
+    rows = {table: [dict(r) for r in db.query(
+                f"SELECT * FROM {table} WHERE record_id = ?", (record_id,))]
+            for table in ("report_extraction", "relationship")}
+    if not any(rows.values()):
+        return
+    now = utc_now()
+    mine = "(SELECT id FROM relationship WHERE record_id = ?)"
+    db.execute(
+        "INSERT INTO set_aside_extraction(record_id, rows, created_at) VALUES(?, ?, ?) "
+        "ON CONFLICT(record_id) DO UPDATE SET rows = excluded.rows, "
+        "created_at = excluded.created_at",
+        (record_id, json.dumps(rows, ensure_ascii=False), now))
+    db.execute(f"DELETE FROM harmonised_relationship WHERE relationship_id IN {mine}",
+                    (record_id,))
+    db.execute(f"UPDATE gap_evidence SET relationship_id = NULL "
+                    f"WHERE relationship_id IN {mine}", (record_id,))
+    for table in ("relationship", "report_extraction"):
+        db.execute(f"DELETE FROM {table} WHERE record_id = ?", (record_id,))
+    db.execute(
+        "UPDATE review_queue SET resolved_at = ?, resolution = 'report excluded' "
+        "WHERE record_id = ? AND stage = 'extract' AND resolved_at IS NULL",
+        (now, record_id))
+
+
 class EligibilityEngine:
     def __init__(
         self,
@@ -857,35 +889,7 @@ class EligibilityEngine:
     # -- a decision that changes after extraction ----------------------------
 
     def _set_aside(self, record_id: int) -> None:
-        """Take a report's extraction out of everything that counts it.
-
-        The synthesis, the gaps and the exports all read the extraction
-        tables. A study excluded after it was extracted has to leave them, or
-        it would go on voting. Its rows are kept in full and come back if the
-        report is included again.
-        """
-        rows = {table: [dict(r) for r in self.db.query(
-                    f"SELECT * FROM {table} WHERE record_id = ?", (record_id,))]
-                for table in ("report_extraction", "relationship")}
-        if not any(rows.values()):
-            return
-        now = utc_now()
-        mine = "(SELECT id FROM relationship WHERE record_id = ?)"
-        self.db.execute(
-            "INSERT INTO set_aside_extraction(record_id, rows, created_at) VALUES(?, ?, ?) "
-            "ON CONFLICT(record_id) DO UPDATE SET rows = excluded.rows, "
-            "created_at = excluded.created_at",
-            (record_id, json.dumps(rows, ensure_ascii=False), now))
-        self.db.execute(f"DELETE FROM harmonised_relationship WHERE relationship_id IN {mine}",
-                        (record_id,))
-        self.db.execute(f"UPDATE gap_evidence SET relationship_id = NULL "
-                        f"WHERE relationship_id IN {mine}", (record_id,))
-        for table in ("relationship", "report_extraction"):
-            self.db.execute(f"DELETE FROM {table} WHERE record_id = ?", (record_id,))
-        self.db.execute(
-            "UPDATE review_queue SET resolved_at = ?, resolution = 'report excluded' "
-            "WHERE record_id = ? AND stage = 'extract' AND resolved_at IS NULL",
-            (now, record_id))
+        set_aside(self.db, record_id)
 
     def _bring_back(self, record_id: int) -> None:
         row = self.db.query_one(

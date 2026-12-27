@@ -7,7 +7,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTabWidget,
     QTextBrowser,
@@ -37,10 +40,12 @@ from ...extraction import (
     import_extraction,
     plan_import,
     read_extraction_file,
+    start_again,
+    what_would_go,
 )
 from ...extraction.engine import ExtractionError
 from ...extraction.schemas import DIRECTIONS
-from ..dialogs import confirm_cost
+from ..dialogs import ExtractionGuideDialog, confirm_cost
 from ..widgets import (
     FlowLayout, SimpleTable, StopButton, n_of, quiet, section_label, set_empty_text,
 )
@@ -82,6 +87,29 @@ class ExtractPage(StagePage):
         self.run_button = QPushButton("Extract from included reports")
         self.run_button.clicked.connect(self._run)
         controls.addWidget(self.run_button)
+        self.limit_spin = QSpinBox()
+        self.limit_spin.setRange(0, 9999)
+        self.limit_spin.setSpecialValueText("All reports")
+        self.limit_spin.setSuffix(" reports")
+        self.limit_spin.setToolTip(
+            "How many reports to extract this time. Try a few first and read the "
+            "result before you run the rest.")
+        controls.addWidget(self.limit_spin)
+        self.at_once_spin = QSpinBox()
+        self.at_once_spin.setRange(1, 5)
+        self.at_once_spin.setValue(3)
+        self.at_once_spin.setSuffix(" at a time")
+        self.at_once_spin.setToolTip(
+            "How many reports the model reads at the same time. More is faster, and "
+            "reaches your plan's limit sooner. One at a time is always used with a "
+            "local model, a spending limit or a limit on requests per minute.")
+        controls.addWidget(self.at_once_spin)
+        self.guide_button = QPushButton("Extraction guide…")
+        self.guide_button.setToolTip(
+            "Your own rules and questions for the extraction, added to the app's "
+            "standard ones.")
+        self.guide_button.clicked.connect(self._edit_guide)
+        controls.addWidget(self.guide_button)
         self.import_button = QPushButton("Import an extraction…")
         self.import_button.setToolTip(
             "Loads an extraction made outside the app (a .json file). Every "
@@ -121,6 +149,13 @@ class ExtractPage(StagePage):
         self.compare_button.clicked.connect(self._compare)
         controls.addWidget(self.compare_button)
         controls.addStretch(1)
+        self.again_button = QPushButton("Extract again…")
+        self.again_button.setToolTip(
+            "Copies the review, then clears the extraction so every report can be "
+            "read again.")
+        quiet(self.again_button)
+        self.again_button.clicked.connect(self._start_again)
+        controls.addWidget(self.again_button)
         self.export_button = QPushButton("Export extraction matrix")
         quiet(self.export_button)
         self.export_button.clicked.connect(self._export)
@@ -279,12 +314,15 @@ class ExtractPage(StagePage):
         return ExtractionEngine(
             self.project, client, ExtractionSettings(
                 budget_usd=settings.budget_usd,
+                at_once=self.at_once_spin.value(),
                 trim=settings.save_tokens, batch_directions=settings.save_tokens)
         )
 
     def _busy(self, busy: bool) -> None:
         for button in (self.run_button, self.import_button, self.corrections_button,
-                       self.sample_button, self.compare_button, self.export_button):
+                       self.sample_button, self.compare_button, self.export_button,
+                       self.guide_button, self.again_button, self.limit_spin,
+                       self.at_once_spin):
             button.setEnabled(not busy)
         self.stop_button.setEnabled(busy)
         self.progress.setVisible(busy)
@@ -304,7 +342,8 @@ class ExtractPage(StagePage):
             return
         try:
             engine = self._engine()
-            estimate = engine.estimate()
+            limit = self.limit_spin.value() or None
+            estimate = engine.estimate(limit)
         except ExtractionError as exc:
             QMessageBox.warning(self, "Cannot extract yet", str(exc))
             return
@@ -324,13 +363,69 @@ class ExtractPage(StagePage):
             return
         self._busy(True)
         task = Task(
-            engine.run, on_progress=self._progress, should_stop=lambda: self._stop
+            engine.run, on_progress=self._progress, should_stop=lambda: self._stop,
+            limit=limit,
         )
         task.succeeded.connect(self._done)
         task.failed.connect(self._failed)
         task.finished.connect(lambda: self._busy(False))
         self._task = task
         task.start()
+
+    def _edit_guide(self) -> None:
+        if self.project is None:
+            return
+        info = self.project.info()
+        dialog = ExtractionGuideDialog(
+            info["extraction_guide"], info["extraction_questions"], self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        guide, questions = dialog.values()
+        self.project.update_info(extraction_guide=guide, extraction_questions=questions)
+        self.status_message.emit("Extraction guide saved")
+
+    def _start_again(self) -> None:
+        if self.project is None or (self._task is not None and self._task.isRunning()):
+            return
+        gone = what_would_go(self.project)
+        if not gone["reports"]:
+            QMessageBox.information(
+                self, "Nothing to clear", "Nothing has been extracted yet.")
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Extract again")
+        box.setText(
+            f"Clear the extraction of {n_of(gone['reports'], 'report')} and start again?")
+        box.setInformativeText(
+            f"This removes {n_of(gone['relationships'], 'finding')}, the mapping of "
+            f"labels, the datasets and {n_of(gone['hand_checks'], 'hand check')}. "
+            f"{n_of(gone['propositions'], 'accepted proposition')} go back to drafts. "
+            "Screening, the codebook, themes and shared surveys stay.\n\n"
+            "A full copy of the review is saved first, in the review's folder.")
+        late = None
+        if gone["set_aside"]:
+            late = QCheckBox(
+                f"Also read again the {n_of(gone['set_aside'], 'study')} "
+                "excluded after extraction, for the sensitivity check")
+            late.setChecked(True)
+            box.setCheckBox(late)
+        go = box.addButton("Copy and clear", QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        try:
+            done = start_again(self.project, late_too=late is None or late.isChecked())
+        except Exception as exc:
+            QMessageBox.critical(self, "Nothing was cleared", str(exc))
+            return
+        self.refresh()
+        self.data_changed.emit()
+        QMessageBox.information(
+            self, "Ready to extract again",
+            f"The earlier review is saved in:\n{done['copy']}\n\n"
+            "Try a few reports first, then run the rest.")
 
     def _done(self, outcome) -> None:
         self.progress.hide()

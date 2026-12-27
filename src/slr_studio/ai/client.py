@@ -18,6 +18,7 @@ method it has is :meth:`AIClient.ask`.
 from __future__ import annotations
 
 import time
+from concurrent.futures import Executor, Future
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -188,8 +189,13 @@ class AIClient:
         entity: str | None = None,
         entity_id: str | int | None = None,
         max_tokens: int = 800,
+        started: Future | None = None,
     ) -> AIResult:
-        """One validated call. Everything else in this class serves this."""
+        """One validated call. Everything else in this class serves this.
+
+        ``started`` is what :meth:`start` returned for this same question; its
+        answer is waited for and logged here in place of asking again.
+        """
         cache_key = self._cache_key(system, user, schema)
         cached_output = self._cache_get(cache_key) if self.use_cache else None
 
@@ -206,7 +212,9 @@ class AIClient:
             )
 
         self._check_budget()
-        response, value, attempts = self._call_with_retries(system, user, schema, max_tokens)
+        response, value, attempts = (
+            started.result() if started is not None
+            else self._call_with_retries(system, user, schema, max_tokens))
         if getattr(self.provider, "billing", "tokens") == "plan":
             # Paid for by the subscription, not per call. Pricing the tokens
             # at the API's rate would put a cost in the log nobody paid.
@@ -237,6 +245,29 @@ class AIClient:
             cost_usd=cost,
             attempts=attempts,
         )
+
+    def can_ask_together(self) -> bool:
+        """Whether several questions may be in flight at once.
+
+        Not with a spending limit, which is checked before each call, nor when
+        calls are spaced out for a free tier, nor with a model on this
+        computer, which would only divide its speed.
+        """
+        return (self.budget_usd is None and not hasattr(self.provider, "interval")
+                and bool(self.provider.sends_data_off_device))
+
+    def start(
+        self, pool: Executor, *, system: str, user: str, schema: type[T], max_tokens: int,
+    ) -> Future | None:
+        """Ask in the background; None when the answer is already in the cache.
+
+        The background part only talks to the provider. Reading the cache,
+        logging and storing stay with the caller's thread, in :meth:`ask`,
+        so every answer that is used is logged in the usual way.
+        """
+        if self.use_cache and self._cache_get(self._cache_key(system, user, schema)) is not None:
+            return None
+        return pool.submit(self._call_with_retries, system, user, schema, max_tokens)
 
     def _complete_when_online(self, system: str, prompt: str, max_tokens: int):
         """One call, waiting out a short loss of the network.

@@ -193,11 +193,15 @@ def ai_use_statement(project) -> str:
         "SELECT COUNT(DISTINCT record_id) FROM review_queue "
         "WHERE stage = 'fulltext' AND resolution = 'accepted in bulk'") or 0)
     n_imported = int(project.db.scalar(
+        "SELECT COUNT(DISTINCT e.record_id) FROM report_extraction e "
+        "JOIN extraction_run r ON r.id = e.run_id "
+        "WHERE r.provider = 'imported' AND e.coder_role = 'ai'") or 0)
+    n_replaced = 0 if n_imported else int(project.db.scalar(
         "SELECT COUNT(DISTINCT entity_id) FROM ai_call WHERE task = 'extract:imported'") or 0)
     n_checked = int(project.db.scalar(
         "SELECT COUNT(DISTINCT entity_id) FROM audit_log WHERE action = "
         "'extraction_checked'") or 0)
-    if n_bulk or n_imported:
+    if n_bulk or n_imported or n_replaced:
         oversight = (
             "Not every decision was checked individually by a person. "
             + (f"{n_bulk} full-text inclusion(s) proposed by the model were "
@@ -205,6 +209,8 @@ def ai_use_statement(project) -> str:
             + (f"The extraction of {n_imported} report(s) was made outside the "
                f"application; a reviewer marked {n_checked} report(s) as "
                "checked. " if n_imported else "")
+            + (f"An earlier extraction of {n_replaced} report(s), made outside the "
+               "application, was replaced by one made in it. " if n_replaced else "")
             + "The audit log exported with this review records every decision "
             "and who or what made it."
         )
@@ -483,6 +489,11 @@ def _paragraphs(project) -> list[tuple[str, str]]:
                 f"{brought_by} outside the application and imported; each "
                 "quotation was then looked for on the page it cites. "
                 if n_brought else ""
+            )
+            + (
+                "The model worked from an extraction guide written for this review. "
+                if (db.scalar("SELECT extraction_guide FROM project") or "").strip()
+                and not n_brought else ""
             )
             + (
                 f"A second coder independently coded {n_second} report(s) and "

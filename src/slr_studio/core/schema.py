@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS project (
     a_priori_theory TEXT   NOT NULL DEFAULT '',
     a_priori_citation TEXT NOT NULL DEFAULT '',
     inclusion_criteria TEXT NOT NULL DEFAULT '',
+    -- What the extraction is told beyond the standard rules, and the
+    -- reviewer's own questions, one to a line: "name: what to record".
+    extraction_guide TEXT NOT NULL DEFAULT '',
+    extraction_questions TEXT NOT NULL DEFAULT '',
     date_from       INTEGER,
     date_to         INTEGER,
     languages       TEXT    NOT NULL DEFAULT '[]', -- JSON array of ISO codes
@@ -845,6 +849,7 @@ CREATE TABLE IF NOT EXISTS report_extraction (
 
     theories        TEXT    NOT NULL DEFAULT '[]',   -- [{name, role}]
     framework_stages TEXT   NOT NULL DEFAULT '[]',
+    own_answers     TEXT    NOT NULL DEFAULT '{}',   -- {name: answer}
     key_findings    TEXT    NOT NULL DEFAULT '',
     limitations     TEXT    NOT NULL DEFAULT '',
 
@@ -2027,6 +2032,19 @@ CREATE TABLE IF NOT EXISTS direction_link (
 """
 
 
+def migrate_to_v16(connection) -> None:
+    """The reviewer's own instructions and questions for the extraction."""
+    for table, column, default in (
+        ("project", "extraction_guide", "''"),
+        ("project", "extraction_questions", "''"),
+        ("report_extraction", "own_answers", "'{}'"),
+    ):
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if columns and column not in columns:
+            connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT {default}")
+
+
 def migrate_to_v15(connection) -> None:
     connection.executescript(DIRECTION_SQL)
     columns = {row[1] for row in connection.execute("PRAGMA table_info(construct)")}
@@ -2155,4 +2173,5 @@ MIGRATIONS: dict[int, "str | Callable[[Any], None]"] = {
     13: migrate_to_v13,
     14: migrate_to_v14,
     15: migrate_to_v15,
+    16: migrate_to_v16,
 }

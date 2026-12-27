@@ -209,6 +209,8 @@ class ReportExtraction(BaseModel):
 
     theories: list[Theory] = Field(default_factory=list)
     framework_stages: list[str] = Field(default_factory=list)
+    #: Answers to the reviewer's own questions, by name.
+    own_answers: dict[str, str] = Field(default_factory=dict)
     key_findings: str = ""
     limitations: str = ""
 
@@ -253,6 +255,17 @@ class ReportExtraction(BaseModel):
             "": "none", "n/a": "none", "na": "none", "none": "none",
         }
         return lookup.get(text.casefold(), text)
+
+    @field_validator("own_answers", mode="before")
+    @classmethod
+    def _as_answers(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return {}
+        return {
+            str(k).strip(): "; ".join(str(v).strip() for v in answer)
+            if isinstance(answer, list) else "" if answer is None else str(answer).strip()
+            for k, answer in value.items()
+        }
 
     @field_validator("sample_size", mode="before")
     @classmethod

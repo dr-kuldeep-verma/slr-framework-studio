@@ -28,7 +28,7 @@ __all__ = [
     "directions_user",
 ]
 
-PROMPT_VERSION = "extract-1.1"
+PROMPT_VERSION = "extract-1.2"
 
 _EXTRACTION_RULES = """
 Rules you must follow:
@@ -48,9 +48,14 @@ Design
   one.
 
 Relationships
-- Record one entry for every relationship the report states between two things
-  it measured or observed. If it reports none, return an empty list rather
-  than inventing one.
+- Record one entry for every relationship the report's own results state
+  between two things it measured or observed. If it reports none, return an
+  empty list rather than inventing one.
+- Go through the results tables and the hypotheses one by one, so that every
+  path or effect tested has its entry, supported or not. A result that is not
+  significant is a result: record its coefficient and `direction` "none".
+- Put the size of the effect in `strength` (for example "β = 0.31") and the
+  test in `statistic` (for example "t = 5.20, p < .001"), signs included.
 - `direction` is the direction the report gives: positive, negative, none,
   mixed, or unclear when it does not say.
 - `evidence_basis` is "statistical" when a statistic is reported, "thematic"
@@ -110,11 +115,30 @@ def _families_block(families: tuple[str, ...]) -> str:
     return "Design families: " + ", ".join(families) + "."
 
 
+def _own_blocks(guide: str, questions: list[dict[str, str]]) -> list[str]:
+    """What this review's author added to the standard rules."""
+    blocks = []
+    if guide.strip():
+        blocks.append(
+            "THE REVIEWER'S GUIDE\n\nThis review's own rules. Where they are more "
+            "specific than the rules above, follow them. The shape of the answer "
+            "stays the one given below.\n\n" + guide.strip())
+    if questions:
+        blocks.append(
+            "THE REVIEWER'S QUESTIONS\n\nAlso answer these about the report, inside "
+            "`report`, as \"own_answers\": {\"<name>\": \"<answer>\"}. Use the names "
+            "exactly. Leave an answer empty when the report does not say.\n\n"
+            + "\n".join(f"- {q['name']}: {q['question']}" for q in questions))
+    return blocks
+
+
 def extraction_system(
     protocol_text: str,
     families: tuple[str, ...],
     *,
     framework_stages: list[str] | None = None,
+    guide: str = "",
+    questions: list[dict[str, str]] | None = None,
 ) -> str:
     stages = framework_stages or []
     stage_block = (
@@ -135,6 +159,7 @@ def extraction_system(
             _families_block(families),
             stage_block,
             _EXTRACTION_RULES,
+            *_own_blocks(guide, questions or []),
             _SHAPE,
         ]
     )

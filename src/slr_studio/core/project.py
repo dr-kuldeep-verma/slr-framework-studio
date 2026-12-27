@@ -186,6 +186,8 @@ class Project:
             "searched_to",
             "theories",
             "stimulus_attributes",
+            "extraction_guide",
+            "extraction_questions",
         }
         unknown = set(fields) - allowed
         if unknown:

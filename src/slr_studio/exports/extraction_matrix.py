@@ -50,6 +50,9 @@ def _widths(sheet, widths: dict[int, int]) -> None:
 
 
 def _studies_sheet(sheet, project) -> None:
+    from ..extraction.again import own_answers, read_own_fields
+
+    own = [q["name"] for q in read_own_fields(project.info()["extraction_questions"])]
     sheet.append([
         "Record", "Title", "Year", "Journal", "DOI", "Country", "Setting",
         "Population", "Design (as described)", "Design family",
@@ -57,7 +60,7 @@ def _studies_sheet(sheet, project) -> None:
         "Sampling", "Sample size", "Time horizon", "Theories",
         "Framework stages", "Key findings", "Limitations",
         "Appraisal instrument", "Instrument fits design", "Concern",
-        "Appraisal note", "Relationships", "Needs review",
+        "Appraisal note", "Relationships", "Needs review", *own,
     ])
     _style_header(sheet)
 
@@ -99,6 +102,7 @@ def _studies_sheet(sheet, project) -> None:
             row["appraisal_concern"], row["appraisal_note"],
             row["n_rel"],
             row["review_reason"] if row["needs_review"] else "",
+            *(own_answers(dict(row)).get(name, "") for name in own),
         ])
         if row["design_downgraded"] or not row["instrument_matches_design"]:
             for cell in sheet[sheet.max_row]:

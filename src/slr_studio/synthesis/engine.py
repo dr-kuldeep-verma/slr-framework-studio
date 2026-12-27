@@ -2028,7 +2028,7 @@ class SynthesisEngine:
         outcome = StepOutcome(run_id=run_id, step="direction")
         names = {r["id"]: r["name"] for r in self.db.query("SELECT id, name FROM construct")}
         rules = self.settings.direction
-        has_late = self.db.scalar("SELECT COUNT(*) FROM set_aside_extraction")
+        has_late = self.db.scalar("SELECT COUNT(*) FROM set_aside_extraction WHERE rows <> '{}'")
         with self.db.transaction():
             self.db.execute("DELETE FROM direction_link")
             for analysis in self.DIRECTION_ANALYSES:
