@@ -148,3 +148,41 @@ def test_a_label_never_placed_is_not_counted(mapped):  # noqa: F811
     assert outcome.counts["n_unmapped"] > 0
     engine.build_datasets(actor="human:test")
     engine.count_directions(actor="human:test")
+
+
+def test_a_moved_label_can_be_said_to_run_backwards(mapped):  # noqa: F811
+    project, engine = mapped
+    db = project.db
+    row = dict(db.query_one("SELECT * FROM label_mapping WHERE role = 'predictor' LIMIT 1"))
+    other = db.scalar("SELECT id FROM construct WHERE id <> ? AND status = 'approved' "
+                      "AND is_residual = 0", (row["construct_id"],))
+    engine.confirm_mapping(row["id"], construct_id=other, backwards=True, reason="human first")
+    after = db.query_one("SELECT * FROM label_mapping WHERE id = ?", (row["id"],))
+    assert (after["construct_id"], after["reversed"], after["status"]) == (other, 1, "overridden")
+    engine.confirm_mapping(row["id"], backwards=False)
+    assert db.scalar("SELECT reversed FROM label_mapping WHERE id = ?", (row["id"],)) == 0
+
+
+def test_any_label_can_be_found_by_its_words(mapped):  # noqa: F811
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from slr_studio.ui.pages import SynthesisePage
+
+    app = QApplication.instance() or QApplication([])
+    project, engine = mapped
+    project.db.execute("UPDATE label_mapping SET contestable = 0")
+    assert engine.contestable_mappings() == []
+    found = engine.contestable_mappings("trust")
+    assert found and all("trust" in r["label"].casefold() for r in found)
+    assert found[0]["n_studies"] >= found[-1]["n_studies"] > 0
+    page = SynthesisePage()
+    page.set_project(project)
+    page.refresh()
+    page.find_label.setText("trust")
+    assert app is not None and page.contestable_list.count() == len(found)
+    page.contestable_list.setCurrentRow(0)
+    assert page.mapping_combo.currentData() == found[0]["construct_id"]
+    page.deleteLater()

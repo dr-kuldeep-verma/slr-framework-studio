@@ -15,10 +15,12 @@ import html
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QMessageBox,
     QProgressBar,
@@ -150,6 +152,13 @@ class SynthesisePage(StagePage):
         row.addStretch(1)
         layout.addLayout(row)
 
+        self.find_label = QLineEdit()
+        self.find_label.setPlaceholderText(
+            "Find a label… (empty shows the doubtful ones, most studies first)")
+        self.find_label.setClearButtonEnabled(True)
+        self.find_label.textChanged.connect(lambda _text: self._list_mappings())
+        layout.addWidget(self.find_label)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.contestable_list = QListWidget()
         set_empty_text(self.contestable_list, "No doubtful labels")
@@ -169,6 +178,11 @@ class SynthesisePage(StagePage):
         decide.addWidget(QLabel("Move to"))
         self.mapping_combo = QComboBox()
         decide.addWidget(self.mapping_combo, 1)
+        self.backwards_box = QCheckBox("Runs backwards")
+        self.backwards_box.setToolTip(
+            "Tick when more of the label means less of the construct: distrust in "
+            "Trust, or human (vs. AI) in a construct about AI origin.")
+        decide.addWidget(self.backwards_box)
         self.move_button = QPushButton("Move it…")
         self.move_button.clicked.connect(self._move_mapping)
         decide.addWidget(self.move_button)
@@ -579,15 +593,20 @@ class SynthesisePage(StagePage):
         if mapping is None:
             self.mapping_view.setHtml("")
             return
+        self.backwards_box.setChecked(bool(mapping["reversed"]))
+        at = self.mapping_combo.findData(mapping["construct_id"])
+        if at >= 0:
+            self.mapping_combo.setCurrentIndex(at)
         self.mapping_view.setHtml(
             f"<h3>{html.escape(mapping['label'])}</h3>"
             f"<p><b>Used as</b> {html.escape(mapping['role'])}, "
-            f"{n_of(mapping['n_uses'], 'time')}</p>"
+            f"{n_of(mapping['n_uses'], 'time')} in {n_of(mapping['n_studies'], 'study')}</p>"
             f"<p><b>Placed in</b> {html.escape(mapping['construct_name'] or '—')}</p>"
             f"<p><b>Read as</b> {html.escape(mapping['measured_as'] or '—')}</p>"
             f"<p><b>Reasoning</b> {html.escape(mapping['rationale'] or '—')}</p>"
-            f"<p style='color:#7a5200'><b>Flagged because</b> "
-            f"{html.escape(mapping['contest_reason'] or '—')}</p>"
+            + (f"<p style='color:#7a5200'><b>Flagged because</b> "
+               f"{html.escape(mapping['contest_reason'])}</p>"
+               if mapping["contest_reason"] else "")
         )
 
     def _move_mapping(self) -> None:
@@ -604,7 +623,8 @@ class SynthesisePage(StagePage):
             return
         try:
             self._engine().confirm_mapping(
-                mapping["id"], construct_id=construct_id, reason=reason
+                mapping["id"], construct_id=construct_id, reason=reason,
+                backwards=self.backwards_box.isChecked(),
             )
         except SynthesisError as exc:
             QMessageBox.warning(self, "Cannot move it", str(exc))
@@ -615,7 +635,8 @@ class SynthesisePage(StagePage):
         mapping = self._selected_mapping()
         if mapping is None:
             return
-        self._engine().confirm_mapping(mapping["id"])
+        self._engine().confirm_mapping(
+            mapping["id"], backwards=self.backwards_box.isChecked())
         self.refresh()
 
     # -- step 3 ------------------------------------------------------------
@@ -813,7 +834,7 @@ class SynthesisePage(StagePage):
         engine = self._engine()
         counts = engine.counts()
         self._constructs = engine.constructs(status=None)
-        self._contestable = engine.contestable_mappings()
+        self._contestable = engine.contestable_mappings(self.find_label.text())
         self._links = engine.proposed_links()
         self._graded = engine.graded_inventory()
 
@@ -883,10 +904,18 @@ class SynthesisePage(StagePage):
             ]
         )
 
-    def _fill_mapping(self, engine: SynthesisEngine) -> None:
+    def _list_mappings(self) -> None:
+        if self.project is not None:
+            self._contestable = self._engine().contestable_mappings(self.find_label.text())
+            self._show_list()
+
+    def _show_list(self) -> None:
         self.contestable_list.clear()
-        for row in self._contestable:
-            self.contestable_list.addItem(f"{row['label']}  ({row['role']})")
+        self.contestable_list.addItems([
+            f"{row['label']}  ({row['role']})" for row in self._contestable])
+
+    def _fill_mapping(self, engine: SynthesisEngine) -> None:
+        self._show_list()
         self.mapping_combo.clear()
         for construct in engine.constructs(status="approved"):
             self.mapping_combo.addItem(construct["name"], construct["id"])

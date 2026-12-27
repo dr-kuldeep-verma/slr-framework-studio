@@ -1199,29 +1199,44 @@ class SynthesisEngine:
             (record_id, reason, f"{row['role']}: {row['label']}", utc_now()),
         )
 
-    def contestable_mappings(self) -> list[dict[str, Any]]:
-        return [
-            dict(r)
+    def contestable_mappings(self, find: str = "") -> list[dict[str, Any]]:
+        """The flagged labels, those used in most studies first.
+
+        With *find*, every label holding those words, flagged or not: a
+        reviewer may disagree with a mapping the model was sure of.
+        """
+        studies: dict[tuple[str, str], set[int]] = {}
+        for role in ("predictor", "outcome", "mediator", "moderator"):
+            for r in self.db.query(
+                    f"SELECT DISTINCT {role}_label AS label, record_id FROM relationship "
+                    f"WHERE coder_role = 'ai' AND {role}_label <> ''"):
+                studies.setdefault((normalise_title(r["label"]), role), set()).add(
+                    r["record_id"])
+        words = normalise_title(find)
+        rows = [
+            dict(r) | {"n_studies": len(studies.get((r["label_norm"], r["role"]), ()))}
             for r in self.db.query(
                 "SELECT m.*, c.name AS construct_name FROM label_mapping m "
                 "LEFT JOIN construct c ON c.id = m.construct_id "
-                "WHERE m.contestable = 1 AND m.status = 'proposed' "
-                "ORDER BY m.n_uses DESC, m.label"
-            )
+                + ("" if words else "WHERE m.contestable = 1 AND m.status = 'proposed'"))
+            if words in r["label_norm"]
         ]
+        return sorted(rows, key=lambda r: (-r["n_studies"], -r["n_uses"], r["label"]))
 
     def confirm_mapping(
         self,
         mapping_id: int,
         *,
         construct_id: int | None = None,
+        backwards: bool | None = None,
         reason: str = "",
         actor: str | None = None,
     ) -> None:
         """Accept a mapping, or move the label to a different construct.
 
         Either way the mapping stops being contestable; moving it is recorded
-        as an override against the construct the model chose.
+        as an override against the construct the model chose. *backwards* says
+        that more of the label means less of the construct.
         """
         actor = actor or self.audit.actor
         before = self.db.query_one(
@@ -1239,16 +1254,23 @@ class SynthesisEngine:
                     f"Construct {construct_id} is not in the approved codebook."
                 )
             self.db.execute(
-                "UPDATE label_mapping SET construct_id = ?, reversed = NULL, status = 'overridden', "
+                "UPDATE label_mapping SET construct_id = ?, reversed = ?, status = 'overridden', "
                 "overridden_from = ?, override_reason = ?, decided_by = ?, "
                 "decided_at = ?, contestable = 0 WHERE id = ?",
-                (construct_id, before["construct_id"], reason, actor, now, mapping_id),
+                (construct_id, None if backwards is None else int(backwards),
+                 before["construct_id"], reason, actor, now, mapping_id),
             )
             self.audit.log_override(
                 "synthesise", "label_mapping", mapping_id, "construct_id",
                 before["construct_id"], construct_id, reason=reason, actor=actor,
             )
         else:
+            if backwards is not None and bool(before["reversed"]) != backwards:
+                self.db.execute("UPDATE label_mapping SET reversed = ? WHERE id = ?",
+                                (int(backwards), mapping_id))
+                self.audit.log_override(
+                    "synthesise", "label_mapping", mapping_id, "reversed",
+                    before["reversed"], int(backwards), reason=reason, actor=actor)
             self.db.execute(
                 "UPDATE label_mapping SET status = 'accepted', decided_by = ?, "
                 "decided_at = ?, contestable = 0 WHERE id = ?",
