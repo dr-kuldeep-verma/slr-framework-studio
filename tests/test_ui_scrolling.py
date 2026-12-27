@@ -79,3 +79,37 @@ def test_short_messages_keep_the_ordinary_box(app, monkeypatch):
     scrolling.install_scrolling_messages()
     QMessageBox.information(None, "Short", "Saved.")
     assert calls and calls[0][2] == "Saved."
+
+
+def test_a_narrow_table_scrolls_sideways_and_a_wide_one_fills_its_width(app):
+    from slr_studio.ui.widgets import SimpleTable
+
+    table = SimpleTable(["Study", "Reason", "Quotation"], stretch_columns=[1, 2])
+    table.fill([["A 2025", "a long reason " * 10, "a long quotation " * 10]])
+    table.resize(400, 200)
+    table.show()
+    app.processEvents()
+    assert table.horizontalScrollBar().maximum() > 0
+    assert table.columnWidth(1) >= 300 and table.columnWidth(2) >= 300
+    table.resize(1300, 200)
+    app.processEvents()
+    assert table.horizontalScrollBar().maximum() == 0
+    assert abs(table.horizontalHeader().length() - table.viewport().width()) <= 2
+
+
+def test_nothing_that_can_overflow_has_its_scroll_bar_switched_off(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QAbstractScrollArea, QHeaderView, QListWidget, QPlainTextEdit
+
+    from slr_studio.ui.main_window import MainWindow
+
+    window = MainWindow()
+    off = Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    for area in window.findChildren(QAbstractScrollArea):
+        if (isinstance(area, (QHeaderView, QPlainTextEdit))  # moved by its table; wraps
+                or type(area).__name__ == "QListView"):  # the list inside a drop-down
+            continue
+        assert area.verticalScrollBarPolicy() != off, area
+        if not (isinstance(area, QListWidget) and area.wordWrap()):
+            assert area.horizontalScrollBarPolicy() != off, area
+    window.close()

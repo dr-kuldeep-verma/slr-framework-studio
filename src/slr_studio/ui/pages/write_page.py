@@ -78,6 +78,8 @@ class WritePage(StagePage):
         self.section_list = QListWidget()
         self.section_list.setMaximumWidth(250)
         self.section_list.setWordWrap(True)
+        self.section_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for section in SECTIONS:
             self.section_list.addItem(QListWidgetItem(section.title))
         self.section_list.currentRowChanged.connect(self._show)

@@ -321,13 +321,57 @@ class SimpleTable(QTableWidget):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setHighlightSections(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        # Columns of prose have to be told to share the leftover width.
-        # Left to size themselves to their contents they push the columns
-        # after them off the edge of the panel.
+        # Columns of prose share the leftover width, but never shrink below
+        # what can be read: then the table scrolls sideways instead.
+        self._prose: list[int] = []
+        self._wanted: dict[int, int] = {}
+        self._sharing = False
         if len(headers) > 1:
             for index in stretch_columns if stretch_columns is not None else [0]:
                 if 0 <= index < len(headers):
-                    header.setSectionResizeMode(index, QHeaderView.ResizeMode.Stretch)
+                    header.setSectionResizeMode(index, QHeaderView.ResizeMode.Interactive)
+                    self._prose.append(index)
+
+    #: A prose column is given room for its text between these widths.
+    _PROSE = (120, 320)
+
+    def _measure_prose(self) -> None:
+        low, high = self._PROSE
+        self._wanted = {
+            c: max(low, min(220 if self._wrap else high, self.sizeHintForColumn(c)),
+                   self.horizontalHeader().sectionSizeHint(c))
+            for c in self._prose}
+
+    def _share_width(self) -> None:
+        columns = [c for c in self._prose if not self.isColumnHidden(c)]
+        if not columns or self._sharing:
+            return
+        if not self._wanted:
+            self._measure_prose()
+        self._sharing = True
+        try:
+            left = self.viewport().width() - sum(
+                self.columnWidth(c) for c in range(self.columnCount())
+                if c not in columns and not self.isColumnHidden(c))
+            # The widest needs first; what they leave is split evenly.
+            todo = sorted(columns, key=lambda c: -self._wanted[c])
+            while todo:
+                column = todo.pop(0)
+                width = max(self._wanted[column], left // (len(todo) + 1))
+                self.setColumnWidth(column, width)
+                left -= width
+        finally:
+            self._sharing = False
+        if self._fit_rows:
+            self._resize_to_rows()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._share_width()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._share_width()
 
     def fill(self, rows: list[list[object]]) -> None:
         # A column that fits its contents measures every row again after each
@@ -347,6 +391,8 @@ class SimpleTable(QTableWidget):
             for column, mode in enumerate(modes):
                 header.setSectionResizeMode(column, mode)
             self.setUpdatesEnabled(True)
+        self._measure_prose()
+        self._share_width()
         if self._wrap:
             self.resizeRowsToContents()
         if self._fit_rows:
@@ -382,6 +428,10 @@ class SimpleTable(QTableWidget):
             height += self.rowHeight(row) or 24
         if self.rowCount() > self._fit_rows:
             height += 2
+        if self.horizontalHeader().length() > self.viewport().width():
+            height += self.horizontalScrollBar().sizeHint().height()  # not over a row
+        if height == self.minimumHeight() == self.maximumHeight():
+            return
         self.setMinimumHeight(height)
         self.setMaximumHeight(height)
 

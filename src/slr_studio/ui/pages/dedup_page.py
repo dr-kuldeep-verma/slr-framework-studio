@@ -111,9 +111,9 @@ class DedupPage(StagePage):
         set_empty_text(self.pair_list, "No pairs to decide")
         self.pair_list.setMaximumWidth(280)
         self.pair_list.setWordWrap(True)
-        self.pair_list.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
+        self.pair_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.pair_list.setMinimumWidth(190)
         self.pair_list.currentRowChanged.connect(self._show_pair)
         splitter.addWidget(self.pair_list)
 

@@ -237,9 +237,9 @@ class ScreenPage(StagePage):
         set_empty_text(self.queue_list, "Nothing is waiting for you")
         self.queue_list.setMaximumWidth(300)
         self.queue_list.setWordWrap(True)
-        self.queue_list.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
+        self.queue_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.queue_list.setMinimumWidth(190)
         self.queue_list.currentRowChanged.connect(self._show_item)
         splitter.addWidget(self.queue_list)
 
@@ -325,8 +325,11 @@ class ScreenPage(StagePage):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.pilot_list = QListWidget()
         set_empty_text(self.pilot_list, "The pilot sample appears here")
+        self.pilot_list.setMinimumWidth(190)
         self.pilot_list.setMaximumWidth(300)
         self.pilot_list.setWordWrap(True)
+        self.pilot_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.pilot_list.currentRowChanged.connect(self._show_pilot_record)
         splitter.addWidget(self.pilot_list)
 

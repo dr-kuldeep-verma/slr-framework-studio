@@ -146,9 +146,9 @@ class RetrievePage(StagePage):
         set_empty_text(self.record_list, "No records need a full text yet")
         self.record_list.setMaximumWidth(330)
         self.record_list.setWordWrap(True)
-        self.record_list.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
+        self.record_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.record_list.setMinimumWidth(190)
         self.record_list.currentRowChanged.connect(self._show_record)
         splitter.addWidget(self.record_list)
 
@@ -187,6 +187,8 @@ class RetrievePage(StagePage):
         self.unmatched_list = QListWidget()
         set_empty_text(self.unmatched_list, "No files to match")
         self.unmatched_list.setWordWrap(True)
+        self.unmatched_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.unmatched_list.currentRowChanged.connect(self._show_unmatched)
         layout.addWidget(self.unmatched_list, 1)
 

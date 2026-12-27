@@ -162,8 +162,11 @@ class SynthesisePage(StagePage):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.contestable_list = QListWidget()
         set_empty_text(self.contestable_list, "No doubtful labels")
+        self.contestable_list.setMinimumWidth(190)
         self.contestable_list.setMaximumWidth(300)
         self.contestable_list.setWordWrap(True)
+        self.contestable_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.contestable_list.currentRowChanged.connect(self._show_mapping)
         splitter.addWidget(self.contestable_list)
 

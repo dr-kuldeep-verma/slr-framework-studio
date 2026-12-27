@@ -419,28 +419,13 @@ QSplitter::handle:vertical {{ height: 1px; }}
 
 /* Visible without being loud. These pages are taller than the window, so
    the bar is also the only indication that there is more below. */
-QScrollBar:vertical {{
-    background: transparent;
-    width: 12px;
-    margin: 2px;
-}}
-QScrollBar::handle:vertical {{
-    background: {border_strong};
-    border-radius: 4px;
-    min-height: 32px;
-}}
-QScrollBar::handle:vertical:hover {{ background: {muted}; }}
-QScrollBar:horizontal {{
-    background: transparent;
-    height: 12px;
-    margin: 2px;
-}}
-QScrollBar::handle:horizontal {{
-    background: {border_strong};
-    border-radius: 4px;
-    min-width: 32px;
-}}
-QScrollBar::handle:horizontal:hover {{ background: {muted}; }}
+/* Dark enough to be seen: a pale bar reads as no bar at all. */
+QScrollBar:vertical {{ background: {border}; width: 14px; border-radius: 7px; }}
+QScrollBar:horizontal {{ background: {border}; height: 14px; border-radius: 7px; }}
+QScrollBar::handle {{ background: {faint}; border-radius: 5px; margin: 2px; }}
+QScrollBar::handle:vertical {{ min-height: 36px; }}
+QScrollBar::handle:horizontal {{ min-width: 36px; }}
+QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {muted}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; border: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 

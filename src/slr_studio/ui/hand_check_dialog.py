@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from ..extraction import ANSWERS, HandCheck
 from ..extraction.engine import ExtractionError
 from ..fulltext.marks import QuoteMarks, find_marks
+from .scrolling import FittingScrollArea
 from .widgets import n_of
 
 __all__ = ["HandCheckDialog"]
@@ -81,12 +82,13 @@ class HandCheckDialog(QDialog):
         return page
 
     def _build_check(self) -> QWidget:
-        left = QWidget()
-        box = QVBoxLayout(left)
+        body = QWidget()
+        box = QVBoxLayout(body)
         self.progress_label = QLabel()
         self.progress_label.setWordWrap(True)
         box.addWidget(self.progress_label)
         self.finding_view = QTextBrowser()
+        self.finding_view.setMinimumHeight(170)
         box.addWidget(self.finding_view, 1)
         self.group = QButtonGroup(self)
         self.answer_buttons: dict[str, QRadioButton] = {}
@@ -111,7 +113,15 @@ class HandCheckDialog(QDialog):
         self.save_button.clicked.connect(self._save)
         row.addWidget(self.back_button)
         row.addWidget(self.save_button, 1)
-        box.addLayout(row)
+        # Everything on the left scrolls on a small screen; Back and Save stay.
+        self.left_scroll = FittingScrollArea()
+        self.left_scroll.setWidget(body)
+        self.left_scroll.setMinimumWidth(body.minimumSizeHint().width() + 24)
+        left = QWidget()
+        side_box = QVBoxLayout(left)
+        side_box.setContentsMargins(0, 0, 0, 0)
+        side_box.addWidget(self.left_scroll, 1)
+        side_box.addLayout(row)
 
         right = QWidget()
         side = QVBoxLayout(right)

@@ -203,9 +203,9 @@ class ExtractPage(StagePage):
         set_empty_text(self.queue_list, "Nothing is waiting for you")
         self.queue_list.setMaximumWidth(290)
         self.queue_list.setWordWrap(True)
-        self.queue_list.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
+        self.queue_list.setHorizontalScrollBarPolicy(  # its text wraps
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.queue_list.setMinimumWidth(190)
         self.queue_list.currentRowChanged.connect(self._show_item)
         splitter.addWidget(self.queue_list)
 
