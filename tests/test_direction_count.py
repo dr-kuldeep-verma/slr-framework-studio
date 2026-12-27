@@ -165,3 +165,29 @@ def test_the_page_shows_the_count(mapped):  # noqa: F811
     page._toggle_single_direction()
     assert project.db.scalar("SELECT SUM(no_single_direction) FROM construct") == 1
     page.deleteLater()
+
+
+def test_a_lean_that_was_not_significant_is_not_a_clear_result(mapped):  # noqa: F811
+    _project, mapped = mapped
+    counted(mapped)
+    before = by_link(mapped)
+    clear = sum(v["n_clear_positive"] + v["n_clear_negative"] for v in before.values())
+    assert clear
+    mapped.db.execute("UPDATE relationship SET significance = 'not_significant' "
+                      "WHERE direction IN ('positive', 'negative')")
+    counted(mapped)
+    after = by_link(mapped)
+    assert sum(v["n_clear_positive"] + v["n_clear_negative"] for v in after.values()) == 0
+    assert {k: v["n_positive"] for k, v in after.items()} == {
+        k: v["n_positive"] for k, v in before.items()}  # the lean itself still counts
+    assert {r["direction"] for r in mapped._vote_rows()} <= {"none", "mixed"}
+
+
+def test_the_hand_check_says_when_a_result_was_not_significant():
+    from slr_studio.extraction import describe_finding
+
+    finding = {"predictor_label": "Quality", "outcome_label": "Intention",
+               "direction": "positive", "relationship_type": "mediation",
+               "mediator_label": "Trust", "significance": "not_significant"}
+    assert describe_finding(finding).endswith("(NOT statistically significant)")
+    assert "NOT" not in describe_finding(finding | {"significance": "significant"})

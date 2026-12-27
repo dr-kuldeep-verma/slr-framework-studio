@@ -42,6 +42,14 @@ _SAID = {
 
 def describe_finding(finding: dict[str, Any]) -> str:
     """One extracted finding as a sentence a person can say yes or no to."""
+    said = _describe(finding)
+    if (finding.get("significance") == "not_significant"
+            and finding["direction"] in ("positive", "negative")):
+        said += " (NOT statistically significant)"
+    return said
+
+
+def _describe(finding: dict[str, Any]) -> str:
     x, y = finding["predictor_label"], finding["outcome_label"]
     direction, kind = finding["direction"], finding["relationship_type"]
     if kind == "moderation":

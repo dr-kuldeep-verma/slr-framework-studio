@@ -1825,7 +1825,11 @@ class SynthesisEngine:
         return [
             dict(r)
             for r in self.db.query(
-                "SELECT h.id, h.dataset_id, h.direction, h.record_id, "
+                "SELECT h.id, h.dataset_id, h.record_id, "
+                # Not significant is no effect here, whichever way it leaned.
+                "       CASE WHEN rel.significance = 'not_significant' "
+                "                 AND h.direction IN ('positive', 'negative') "
+                "            THEN 'none' ELSE h.direction END AS direction, "
                 "       h.predictor_construct, h.outcome_construct, "
                 "       p.name AS predictor_name, o.name AS outcome_name, "
                 "       rel.evidence_basis, rel.significance, "
@@ -2134,7 +2138,7 @@ class SynthesisEngine:
         rows = [dict(r) for r in self.db.query(
             "SELECT h.dataset_id, h.flipped, h.direction, h.predictor_construct AS p, "
             "       h.outcome_construct AS o, rel.direction AS reported, rel.strength, "
-            "       rel.statistic, rel.relationship_type, ex.design_family, "
+            "       rel.statistic, rel.significance, rel.relationship_type, ex.design_family, "
             "       ex.appraisal_concern "
             "FROM harmonised_relationship h "
             "JOIN relationship rel ON rel.id = h.relationship_id "
@@ -2152,9 +2156,12 @@ class SynthesisEngine:
             if (row["relationship_type"] in ("mediation", "moderation") or row["p"] == row["o"]
                     or {row["p"], row["o"]} & skip):
                 continue
-            clear = row["direction"] in ("positive", "negative")
+            pointed = row["direction"] in ("positive", "negative")
+            # A direction noted for a result that was not significant says
+            # which way it leaned. It is not a clear result.
+            clear = pointed and row.get("significance") != "not_significant"
             turn = -1 if row["flipped"] else 1
-            if clear:
+            if pointed:
                 sign = 1 if row["direction"] == "positive" else -1
             else:
                 sign = effect_sign(row["strength"], row["statistic"])
@@ -2207,6 +2214,7 @@ class SynthesisEngine:
                     "p": ends[0]["construct_id"], "o": ends[1]["construct_id"],
                     "reported": rel["direction"], "strength": rel["strength"],
                     "statistic": rel["statistic"],
+                    "significance": rel.get("significance") or "",
                     "relationship_type": rel["relationship_type"],
                     "design_family": study.get("design_family"),
                     "appraisal_concern": study.get("appraisal_concern"),
