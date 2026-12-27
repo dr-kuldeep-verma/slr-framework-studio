@@ -330,6 +330,29 @@ class SimpleTable(QTableWidget):
                     header.setSectionResizeMode(index, QHeaderView.ResizeMode.Stretch)
 
     def fill(self, rows: list[list[object]]) -> None:
+        # A column that fits its contents measures every row again after each
+        # cell set. With the 2,800 labels of a real review that froze the
+        # window for minutes, so the columns hold still until all is in.
+        header = self.horizontalHeader()
+        modes = [header.sectionResizeMode(c) for c in range(self.columnCount())]
+        self.setUpdatesEnabled(False)
+        header.blockSignals(True)
+        for column in range(self.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+        try:
+            self._put(rows)
+        finally:
+            # The table follows its header by signal, so it must hear this part.
+            header.blockSignals(False)
+            for column, mode in enumerate(modes):
+                header.setSectionResizeMode(column, mode)
+            self.setUpdatesEnabled(True)
+        if self._wrap:
+            self.resizeRowsToContents()
+        if self._fit_rows:
+            self._resize_to_rows()
+
+    def _put(self, rows: list[list[object]]) -> None:
         self.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, value in enumerate(row):
@@ -342,10 +365,6 @@ class SimpleTable(QTableWidget):
                 if self._wrap:
                     item.setToolTip(item.text())
                 self.setItem(r, c, item)
-        if self._wrap:
-            self.resizeRowsToContents()
-        if self._fit_rows:
-            self._resize_to_rows()
 
     def fit_to_rows(self, max_rows: int) -> None:
         """Grow with the data up to *max_rows*, then scroll.

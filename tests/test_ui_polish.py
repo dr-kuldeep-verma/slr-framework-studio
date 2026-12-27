@@ -77,3 +77,30 @@ def test_only_one_button_is_emphasised(app):
     page.emphasise("run_button")
     marked = [b for b in page.findChildren(QPushButton) if b.objectName() == "primary"]
     assert marked == [page.run_button]
+
+
+def test_a_table_of_thousands_of_rows_fills_at_once():
+    """2,816 labels froze the Synthesise page for minutes."""
+    import time
+
+    from PySide6.QtWidgets import QApplication, QHeaderView
+
+    from slr_studio.ui.widgets import SimpleTable
+
+    app = QApplication.instance() or QApplication([])
+    table = SimpleTable(["Label", "Role", "Construct", "Measured as", "Uses"],
+                        stretch_columns=[0, 3])
+    table.resize(1000, 400)
+    table.show()
+    started = time.monotonic()
+    for _ in range(2):
+        table.fill([[f"label {n}", "predictor", "Trust", "what it measured " * 4, n]
+                    for n in range(3000)])
+        app.processEvents()
+    assert time.monotonic() - started < 10
+    header = table.horizontalHeader()
+    assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
+    assert header.sectionResizeMode(1) == QHeaderView.ResizeMode.ResizeToContents
+    assert table.columnWidth(1) >= table.fontMetrics().horizontalAdvance("predictor")
+    assert abs(header.length() - table.viewport().width()) <= 2
+    table.deleteLater()
