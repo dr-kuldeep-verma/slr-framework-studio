@@ -66,3 +66,85 @@ def test_a_backward_label_turns_its_finding_and_late_labels_are_mapped(mapped): 
     turned = db.query("SELECT r.predictor_label FROM harmonised_relationship h "
                       "JOIN relationship r ON r.id = h.relationship_id WHERE h.flipped = 1")
     assert [r["predictor_label"] for r in turned] == ["suspicion of officials"]
+
+
+def test_a_repeated_note_is_still_the_label(mapped):  # noqa: F811
+    project, _ = mapped
+    db = project.db
+    db.execute("DELETE FROM label_mapping")
+
+    class Echo(Mapper):
+        def complete(self, **kwargs):
+            answer = super().complete(**kwargs)
+            notes = [line[2:] for line in kwargs["user"].splitlines() if line.startswith("- ")]
+            found = json.loads(answer.text)
+            for mapping, note in zip(found["mappings"], notes, strict=True):
+                mapping["label"] = note
+            answer.text = json.dumps(found)
+            return answer
+
+    engine = engine_for(project, Echo())
+    engine.map_labels(actor="human:test")
+    assert db.scalar("SELECT COUNT(*) FROM label_mapping WHERE construct_id IS NULL") == 0
+
+    # A review mapped before the note was recognised gets its answers back.
+    n = db.scalar("SELECT COUNT(*) FROM label_mapping")
+    calls = db.scalar("SELECT COUNT(*) FROM ai_call")
+    db.execute("UPDATE label_mapping SET construct_id = NULL, "
+               "contest_reason = 'the model did not answer for this label'")
+    assert engine.estimate("mapping").n_calls == 0
+    outcome = engine.map_labels(actor="human:test")
+    assert outcome.counts["n_mapped"] == n
+    assert db.scalar("SELECT COUNT(*) FROM label_mapping WHERE construct_id IS NULL") == 0
+    assert db.scalar("SELECT COUNT(*) FROM ai_call") == calls
+
+
+def test_a_label_never_answered_is_asked_again(mapped):  # noqa: F811
+    project, _ = mapped
+    db = project.db
+    db.execute("DELETE FROM label_mapping")
+
+    class Silent(Mapper):
+        def complete(self, **kwargs):
+            answer = super().complete(**kwargs)
+            answer.text = '{"mappings": []}'
+            return answer
+
+    engine_for(project, Silent()).map_labels(actor="human:test")
+    n = db.scalar("SELECT COUNT(*) FROM label_mapping WHERE construct_id IS NULL")
+    assert n
+    engine = engine_for(project, Mapper())
+    engine.client.use_cache = False
+    engine.map_labels(actor="human:test")
+    assert db.scalar("SELECT COUNT(*) FROM label_mapping WHERE construct_id IS NULL") == 0
+    assert db.scalar("SELECT COUNT(*) FROM label_mapping") == n
+
+
+def test_doubtful_labels_are_asked_again_with_their_studies(mapped):  # noqa: F811
+    project, _ = mapped
+    db = project.db
+    rows = [dict(r) for r in db.query("SELECT id, label FROM label_mapping ORDER BY id")]
+    db.execute("UPDATE label_mapping SET contestable = 1, contest_reason = 'vague', "
+               "status = 'proposed' WHERE id IN (?, ?)", (rows[0]["id"], rows[1]["id"]))
+    db.execute("UPDATE label_mapping SET status = 'accepted' WHERE id = ?", (rows[1]["id"],))
+    provider = Mapper()
+    seen = []
+    original = provider.complete
+    provider.complete = lambda **k: seen.append(k["user"]) or original(**k)
+    engine = engine_for(project, provider)
+    assert [r["label"] for r in engine.doubtful_labels()] == [rows[0]["label"]]
+    assert engine.estimate("doubtful").n_calls == 1
+    engine.map_doubtful(actor="human:test")
+    assert len(seen) == 1 and "seen in:" in seen[0] and "→" in seen[0]
+    assert db.scalar("SELECT COUNT(*) FROM label_mapping") == len(rows)
+    assert not engine.doubtful_labels()
+
+
+def test_a_label_never_placed_is_not_counted(mapped):  # noqa: F811
+    project, engine = mapped
+    project.db.execute("UPDATE label_mapping SET construct_id = NULL WHERE id = "
+                       "(SELECT MIN(id) FROM label_mapping)")
+    outcome = engine.harmonise(actor="human:test")
+    assert outcome.counts["n_unmapped"] > 0
+    engine.build_datasets(actor="human:test")
+    engine.count_directions(actor="human:test")

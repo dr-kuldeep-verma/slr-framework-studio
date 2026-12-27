@@ -32,13 +32,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from concurrent.futures import Future, ThreadPoolExecutor
 import re
+from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Iterable, Sequence
 
 from ..ai.base import RateLimitError, ResponseFormatError
 from ..ai.client import AIClient, BudgetExceeded, CostEstimate
+from ..ai.providers import parse_json_object
 from ..core.db import utc_now
 from ..importers.normalise import normalise_title
 from .direction import DirectionRules, Result, coefficient, count_links, effect_sign
@@ -56,6 +58,7 @@ from .prompts import (
     mapping_user,
 )
 from .schemas import (
+    LabelMapping,
     RESIDUAL_CONSTRUCT,
     CodebookProposal,
     ContradictionExplanation,
@@ -97,6 +100,28 @@ def _flip(direction: str) -> str:
 
 class SynthesisError(RuntimeError):
     pass
+
+
+_UNANSWERED = "the model did not answer for this label"
+#: The note put after each label in the question, which some models repeat.
+_USED_AS = re.compile(r"\s*\(used as (\w+), \d+x\)\s*$")
+
+
+def _by_label(mappings: Iterable[LabelMapping]) -> dict[tuple[str, str | None], LabelMapping]:
+    """Answers by label, and by label and role where the answer repeats the role."""
+    answers: dict[tuple[str, str | None], LabelMapping] = {}
+    for mapping in mappings:
+        note = _USED_AS.search(mapping.label)
+        label = normalise_title(_USED_AS.sub("", mapping.label))
+        answers.setdefault((label, None), mapping)
+        if note:
+            answers[(label, note[1])] = mapping
+    return answers
+
+
+def _answer_for(row: dict[str, Any], answers: dict) -> LabelMapping | None:
+    label = normalise_title(row["label"])
+    return answers.get((label, row["role"])) or answers.get((label, None))
 
 
 @dataclass
@@ -856,15 +881,24 @@ class SynthesisEngine:
         by_name = {normalise_title(c["name"]): c for c in constructs}
         residual_id = self._ensure_residual()
 
-        pending = self._pending_labels()
         run_id, baseline = self._start_run("mapping")
         outcome = StepOutcome(run_id=run_id, step="mapping")
-        if not pending:
+        tally: Counter[str] = Counter()
+        found = self._answers_in_the_log()
+        if found:
+            with self.db.transaction():
+                for row, answer, call_id in found:
+                    tally[self._take_answer(
+                        row, answer, run_id, call_id, by_name, residual_id, actor)] += 1
+            outcome.messages.append(
+                f"{len(found)} label(s) had been answered but not recognised. Their "
+                "answers were taken from the log, without asking again.")
+        pending = self._with_examples(self._pending_labels())
+        if not pending and not found:
             outcome.messages.append("Every label is already mapped.")
             return self._finish_run(outcome, baseline, actor)
 
         system = mapping_system(constructs)
-        n_mapped = n_contestable = n_residual = n_missing = 0
         batches = [
             pending[i : i + self.settings.mapping_batch]
             for i in range(0, len(pending), self.settings.mapping_batch)
@@ -904,71 +938,23 @@ class SynthesisEngine:
                 outcome.messages.append(str(exc))
                 break
 
-            answered = {
-                normalise_title(m.label): m for m in result.value.mappings
-            }
+            answered = _by_label(result.value.mappings)
             with self.db.transaction():
                 for row in batch:
-                    mapping = answered.get(normalise_title(row["label"]))
-                    if mapping is None:
-                        # Asked about and not answered. Recorded as unmapped
-                        # rather than dropped, and queued, because a label
-                        # nobody placed is a hole in the count.
-                        n_missing += 1
-                        self._store_mapping(
-                            row, None, run_id, result.ai_call_id,
-                            measured_as="", rationale="",
-                            confidence=None, contestable=True,
-                            contest_reason="the model did not answer for this label",
-                        )
-                        self._queue_label(row, "unmapped_label", actor)
-                        continue
-
-                    target = by_name.get(normalise_title(mapping.construct_name))
-                    contest_reason = mapping.contest_reason
-                    contestable = mapping.contestable
-                    if target is None:
-                        # A construct that is not in the approved codebook.
-                        # Sent to the residual code and flagged, never
-                        # created: the approval stage exists to stop that.
-                        target = {"id": residual_id, "name": RESIDUAL_CONSTRUCT}
-                        contestable = True
-                        contest_reason = (
-                            f"the model answered {mapping.construct_name!r}, which "
-                            "is not in the approved codebook"
-                        )
-                    elif target["is_residual"]:
-                        n_residual += 1
-                    if (
-                        mapping.confidence is not None
-                        and mapping.confidence < self.settings.contestable_below
-                        and not contestable
-                    ):
-                        contestable = True
-                        contest_reason = (
-                            f"the model's own confidence was "
-                            f"{mapping.confidence:.0%}"
-                        )
-                    self._store_mapping(
-                        row, target["id"], run_id, result.ai_call_id,
-                        measured_as=mapping.measured_as,
-                        rationale=mapping.rationale,
-                        confidence=mapping.confidence,
-                        contestable=contestable,
-                        contest_reason=contest_reason,
-                        reversed_=mapping.runs_backwards,
-                    )
-                    n_mapped += 1
-                    if contestable:
-                        n_contestable += 1
-                        self._queue_label(row, "contestable_mapping", actor)
+                    tally[self._take_answer(
+                        row, _answer_for(row, answered), run_id, result.ai_call_id,
+                        by_name, residual_id, actor)] += 1
             if on_progress:
                 on_progress(index, len(batches), f"Mapped batch {index} of {len(batches)}")
         if pool is not None:
             pool.shutdown(wait=False, cancel_futures=True)
 
+        n_missing = tally["unanswered"]
+        n_mapped = tally.total() - n_missing
+        n_contestable = tally["contestable"] + tally["residual, contestable"]
+        n_residual = tally["residual"] + tally["residual, contestable"]
         outcome.counts = {
-            "n_labels": len(pending),
+            "n_labels": len(pending) + len(found),
             "n_mapped": n_mapped,
             "n_contestable": n_contestable,
             "n_residual": n_residual,
@@ -986,6 +972,149 @@ class SynthesisEngine:
                 f"{RESIDUAL_CONSTRUCT!r}. They take part in no link."
             )
         return self._finish_run(outcome, baseline, actor)
+
+    def _take_answer(
+        self, row, mapping, run_id, call_id, by_name, residual_id, actor,
+    ) -> str:
+        """Store what was answered for one label; say what became of it."""
+        self.db.execute(
+            "DELETE FROM label_mapping WHERE label_norm = ? AND role = ? "
+            "AND construct_id IS NULL AND status = 'proposed'",
+            (normalise_title(row["label"]), row["role"]))
+        self.db.execute(
+            "UPDATE review_queue SET resolved_at = ?, resolution = 'answered' "
+            "WHERE reason = 'unmapped_label' AND detail = ? AND resolved_at IS NULL",
+            (utc_now(), f"{row['role']}: {row['label']}"))
+        if mapping is None:
+            # Asked about and not answered. Recorded as unmapped rather than
+            # dropped, and queued, because a label nobody placed is a hole in
+            # the count.
+            self._store_mapping(
+                row, None, run_id, call_id, measured_as="", rationale="",
+                confidence=None, contestable=True, contest_reason=_UNANSWERED)
+            self._queue_label(row, "unmapped_label", actor)
+            return "unanswered"
+
+        target = by_name.get(normalise_title(mapping.construct_name))
+        contest_reason, contestable = mapping.contest_reason, mapping.contestable
+        residual = False
+        if target is None:
+            # A construct that is not in the approved codebook. Sent to the
+            # residual code and flagged, never created: the approval stage
+            # exists to stop that.
+            target = {"id": residual_id, "name": RESIDUAL_CONSTRUCT}
+            contestable = True
+            contest_reason = (f"the model answered {mapping.construct_name!r}, which "
+                              "is not in the approved codebook")
+        else:
+            residual = bool(target["is_residual"])
+        if (mapping.confidence is not None and not contestable
+                and mapping.confidence < self.settings.contestable_below):
+            contestable = True
+            contest_reason = f"the model's own confidence was {mapping.confidence:.0%}"
+        self._store_mapping(
+            row, target["id"], run_id, call_id,
+            measured_as=mapping.measured_as, rationale=mapping.rationale,
+            confidence=mapping.confidence, contestable=contestable,
+            contest_reason=contest_reason, reversed_=mapping.runs_backwards)
+        if contestable:
+            self._queue_label(row, "contestable_mapping", actor)
+        return ("residual, contestable" if residual and contestable else
+                "residual" if residual else "contestable" if contestable else "mapped")
+
+    def _answers_in_the_log(self) -> list[tuple[dict[str, Any], LabelMapping, int]]:
+        """Answers logged for labels that are stored as unanswered."""
+        uses = {(normalise_title(r["label"]), r["role"]): r
+                for r in self.labels() + self._late_labels()}
+        calls: dict[int, dict] = {}
+        found = []
+        for stored in self.db.query(
+                "SELECT label_norm, role, ai_call_id FROM label_mapping "
+                "WHERE construct_id IS NULL AND status = 'proposed' "
+                "AND contest_reason = ? AND ai_call_id IS NOT NULL ORDER BY id",
+                (_UNANSWERED,)):
+            row = uses.get((stored["label_norm"], stored["role"]))
+            if row is None:
+                continue
+            call_id = stored["ai_call_id"]
+            if call_id not in calls:
+                text = self.db.scalar("SELECT output FROM ai_call WHERE id = ?", (call_id,))
+                try:
+                    calls[call_id] = _by_label(
+                        MappingAnswer.model_validate(parse_json_object(text or "")).mappings)
+                except ValueError:
+                    calls[call_id] = {}
+            answer = _answer_for(row, calls[call_id])
+            if answer is not None:
+                found.append((row, answer, call_id))
+        return found
+
+    def doubtful_labels(self) -> list[dict[str, Any]]:
+        """Labels flagged as doubtful or left without a construct, and not yet
+        decided by a person."""
+        wanted = {(r["label_norm"], r["role"]) for r in self.db.query(
+            "SELECT m.label_norm, m.role FROM label_mapping m "
+            "LEFT JOIN construct c ON c.id = m.construct_id "
+            "WHERE m.status = 'proposed' AND "
+            "(m.contestable = 1 OR m.construct_id IS NULL OR c.is_residual = 1)")}
+        return [row for row in self.labels() + self._late_labels()
+                if (normalise_title(row["label"]), row["role"]) in wanted]
+
+    def map_doubtful(
+        self, *, actor: str | None = None, on_progress: ProgressFn | None = None,
+        should_stop: StopFn | None = None,
+    ) -> StepOutcome:
+        """Ask again about the doubtful labels. A person's decisions stay."""
+        actor = actor or self.audit.actor
+        self._require_codebook()
+        rows = self.doubtful_labels()
+        before = {}
+        with self.db.transaction():
+            for row in rows:
+                key = (normalise_title(row["label"]), row["role"])
+                before[" | ".join(key)] = self.db.scalar(
+                    "SELECT construct_id FROM label_mapping WHERE label_norm = ? AND role = ?",
+                    key)
+                self.db.execute(
+                    "DELETE FROM label_mapping WHERE label_norm = ? AND role = ?", key)
+                self.db.execute(
+                    "UPDATE review_queue SET resolved_at = ?, resolution = 'asked again' "
+                    "WHERE stage = 'synthesise' AND detail = ? AND resolved_at IS NULL",
+                    (utc_now(), f"{row['role']}: {row['label']}"))
+            self.audit.log("synthesise", "doubtful_labels_asked_again", actor=actor,
+                           detail={"n": len(rows), "constructs_before": before})
+        return self.map_labels(actor=actor, on_progress=on_progress, should_stop=should_stop)
+
+    def _with_examples(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Each label with up to three findings it was used in.
+
+        "ITI", or "behavioural intention", means nothing without its study.
+        """
+        wanted = {(normalise_title(r["label"]), r["role"]) for r in rows}
+        if not wanted:
+            return rows
+        titles = {r["id"]: r["title"] or "" for r in self.db.query("SELECT id, title FROM record")}
+        findings = [dict(r) for r in self.db.query(
+            "SELECT * FROM relationship WHERE coder_role = 'ai' ORDER BY record_id, position")]
+        for aside in self.db.query("SELECT record_id, rows FROM set_aside_extraction"):
+            findings += [f | {"record_id": aside["record_id"]} for f in
+                         json.loads(aside["rows"]).get("relationship") or []
+                         if f["coder_role"] == "ai"]
+        seen: dict[tuple[str, str], dict[int, str]] = {}
+        for finding in findings:
+            for role in ("predictor", "outcome", "mediator", "moderator"):
+                key = (normalise_title(finding.get(f"{role}_label") or ""), role)
+                studies = seen.setdefault(key, {}) if key in wanted else None
+                if studies is None or finding["record_id"] in studies or len(studies) == 3:
+                    continue
+                text = (f"{titles.get(finding['record_id'], '')[:120]} — "
+                        f"{finding['predictor_label']} → {finding['outcome_label']}")
+                if finding.get("quote"):
+                    text += f" (“{finding['quote'][:180]}”)"
+                studies[finding["record_id"]] = " ".join(text.split())
+        return [row | {"example": "\n  seen in: ".join(
+                    seen.get((normalise_title(row["label"]), row["role"]), {}).values())}
+                for row in rows]
 
     def _late_labels(self) -> list[dict[str, Any]]:
         """Labels only the studies excluded after extraction use.
@@ -1013,7 +1142,10 @@ class SynthesisEngine:
     def _pending_labels(self) -> list[dict[str, Any]]:
         mapped = {
             (r["label_norm"], r["role"])
-            for r in self.db.query("SELECT label_norm, role FROM label_mapping")
+            for r in self.db.query(
+                "SELECT label_norm, role FROM label_mapping WHERE NOT ("
+                "construct_id IS NULL AND status = 'proposed' AND contest_reason = ?)",
+                (_UNANSWERED,))
         }
         pending = []
         for row in self.labels() + self._late_labels():
@@ -1275,7 +1407,9 @@ class SynthesisEngine:
         def construct_for(label: str, role: str) -> Any:
             if not label:
                 return None
-            return mappings.get((normalise_title(label), role))
+            found = mappings.get((normalise_title(label), role))
+            # Asked about and never placed is not mapped.
+            return None if found is None or found["construct_id"] is None else found
 
         predictor = construct_for(rel["predictor_label"], "predictor")
         outcome_map = construct_for(rel["outcome_label"], "outcome")
@@ -2450,10 +2584,23 @@ class SynthesisEngine:
             return self.client.estimate(
                 prompts, schema=CodebookProposal, expected_completion_tokens=1400
             )
+        if step == "doubtful":
+            constructs = self.constructs(status="approved")
+            system = mapping_system(constructs) if constructs else ""
+            doubtful = self._with_examples(self.doubtful_labels())
+            size = self.settings.mapping_batch
+            return self.client.estimate(
+                [(system, mapping_user(doubtful[i:i + size]))
+                 for i in range(0, len(doubtful), size)],
+                schema=MappingAnswer, expected_completion_tokens=140 * size)
         if step == "mapping":
             constructs = self.constructs(status="approved")
             system = mapping_system(constructs) if constructs else ""
-            pending = self._pending_labels()
+            known = {(normalise_title(row["label"]), row["role"])
+                     for row, _, _ in self._answers_in_the_log()}
+            pending = self._with_examples([
+                row for row in self._pending_labels()
+                if (normalise_title(row["label"]), row["role"]) not in known])
             batches = [
                 pending[i : i + self.settings.mapping_batch]
                 for i in range(0, len(pending), self.settings.mapping_batch)

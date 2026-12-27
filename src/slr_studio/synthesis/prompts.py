@@ -32,7 +32,7 @@ __all__ = [
     "render_codebook",
 ]
 
-PROMPT_VERSION = "synth-1.1"
+PROMPT_VERSION = "synth-1.2"
 
 
 # -- the codebook ----------------------------------------------------------
@@ -179,12 +179,16 @@ Rules:
 - You may only use a construct from the codebook below, or "other". Do not
   invent a construct. If nothing fits, answer "other" and say why in the
   rationale.
+- "seen in" gives the study and a finding the label was used in. Read it: it
+  usually says what an abbreviation stands for, what an intention is an
+  intention to do, and which way round a contrast is.
 - Set `contestable` to true, with a reason, whenever a reasonable reviewer
   could place the label differently: when it straddles two constructs, when
   the label is too vague to tell, or when you are choosing between two
   constructs on a fine distinction. Flagging it sends it to a human. Not
   flagging a doubtful mapping is the costlier mistake, because an unflagged
-  mapping is counted as though it were certain.
+  mapping is counted as though it were certain. A short label whose study
+  makes its meaning plain is not doubtful.
 - Set `runs_backwards` to true when MORE of the label means LESS of its
   construct, as the codebook states what more of it means. "Distrust" runs
   backwards in Trust; "complexity" runs backwards in Ease of use. For a label
@@ -243,7 +247,8 @@ def mapping_user(labels: Sequence[dict[str, Any]]) -> str:
     return (
         "Map each of these labels:\n\n"
         + "\n".join(lines)
-        + "\n\nReturn one mapping per label, using the label exactly as given."
+        + "\n\nReturn one mapping per label. Give `label` exactly as "
+        "written, without the note in brackets that says how it is used."
     )
 
 

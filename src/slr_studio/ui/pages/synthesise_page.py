@@ -140,6 +140,13 @@ class SynthesisePage(StagePage):
         self.map_button = QPushButton("Map the labels")
         self.map_button.clicked.connect(self._map)
         row.addWidget(self.map_button)
+        self.doubtful_button = QPushButton("Ask again about doubtful labels")
+        self.doubtful_button.setToolTip(
+            "Asks the model again about flagged labels and those that fitted no "
+            "construct, showing it the studies they come from. Your own decisions "
+            "are kept.")
+        self.doubtful_button.clicked.connect(self._map_doubtful)
+        row.addWidget(self.doubtful_button)
         row.addStretch(1)
         layout.addLayout(row)
 
@@ -544,6 +551,21 @@ class SynthesisePage(StagePage):
         self._run_step(
             engine.map_labels, title="Map the labels", estimate_step="mapping",
             on_progress=self._progress,
+        )
+
+    def _map_doubtful(self) -> None:
+        engine = self._engine()
+        try:
+            engine._require_codebook()
+        except SynthesisError as exc:
+            QMessageBox.warning(self, "Not yet", str(exc))
+            return
+        if not engine.doubtful_labels():
+            QMessageBox.information(self, "Nothing doubtful", "No label is flagged.")
+            return
+        self._run_step(
+            engine.map_doubtful, title="Ask again about doubtful labels",
+            estimate_step="doubtful", on_progress=self._progress,
         )
 
     def _selected_mapping(self) -> dict | None:
