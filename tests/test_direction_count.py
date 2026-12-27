@@ -26,6 +26,8 @@ FAIR = "fairness -> participation"
     ("β = −0.08, p = .21", -1),
     ("M_AI = 5.66 vs. M_human = 5.35", 1),
     ("M = $4.10 vs $4.60", -1),
+    ("−0.052", -1),
+    (".18**", 1),
     ("not significant", None),
     ("", None),
     ("M = 5.1 vs. 4.9 vs. 5.4", None),

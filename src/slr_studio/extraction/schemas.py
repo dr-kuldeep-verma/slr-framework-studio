@@ -189,6 +189,17 @@ class Relationship(BaseModel):
         return self
 
 
+def answers_as_text(value: object) -> dict[str, str]:
+    """Answers to the reviewer's own questions, each as one line of text."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(k).strip(): "; ".join(str(v).strip() for v in answer)
+        if isinstance(answer, list) else "" if answer is None else str(answer).strip()
+        for k, answer in value.items()
+    }
+
+
 class ReportExtraction(BaseModel):
     """The study description, one per report."""
 
@@ -259,13 +270,7 @@ class ReportExtraction(BaseModel):
     @field_validator("own_answers", mode="before")
     @classmethod
     def _as_answers(cls, value: object) -> object:
-        if not isinstance(value, dict):
-            return {}
-        return {
-            str(k).strip(): "; ".join(str(v).strip() for v in answer)
-            if isinstance(answer, list) else "" if answer is None else str(answer).strip()
-            for k, answer in value.items()
-        }
+        return answers_as_text(value)
 
     @field_validator("sample_size", mode="before")
     @classmethod
@@ -340,6 +345,16 @@ class ExtractionAnswer(BaseModel):
     relationships: list[Relationship] = Field(default_factory=list)
 
     model_config = {"extra": "ignore"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _answers_belong_to_the_report(cls, value: object) -> object:
+        """Models sometimes put the answers beside the report, not inside it."""
+        if (isinstance(value, dict) and value.get("own_answers")
+                and isinstance(value.get("report"), dict)
+                and not value["report"].get("own_answers")):
+            value = value | {"report": value["report"] | {"own_answers": value["own_answers"]}}
+        return value
 
 
 class DirectionCheck(BaseModel):

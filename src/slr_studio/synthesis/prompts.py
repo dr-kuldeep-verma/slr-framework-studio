@@ -32,7 +32,7 @@ __all__ = [
     "render_codebook",
 ]
 
-PROMPT_VERSION = "synth-1.0"
+PROMPT_VERSION = "synth-1.1"
 
 
 # -- the codebook ----------------------------------------------------------
@@ -185,6 +185,18 @@ Rules:
   constructs on a fine distinction. Flagging it sends it to a human. Not
   flagging a doubtful mapping is the costlier mistake, because an unflagged
   mapping is counted as though it were certain.
+- Set `runs_backwards` to true when MORE of the label means LESS of its
+  construct, as the codebook states what more of it means. "Distrust" runs
+  backwards in Trust; "complexity" runs backwards in Ease of use. For a label
+  that names a contrast, more of it means the FIRST condition: "human (vs. AI)
+  recommendation" runs backwards in a construct where more means that the
+  content comes from AI, and "AI (vs. human) recommendation" does not. Judge
+  only whether the two point the same way, never whether the thing is good or
+  bad. Answer false when they point the same way, for every label.
+
+Answer with a JSON object: {"mappings": [{"label": "", "construct": "",
+"measured_as": "", "rationale": "", "confidence": 0.0, "contestable": false,
+"contest_reason": "", "runs_backwards": false}]}
 """
 
 
@@ -200,6 +212,8 @@ def render_codebook(constructs: Sequence[dict[str, Any]]) -> str:
         if isinstance(excludes, str):
             excludes = json.loads(excludes or "[]")
         block = [f"### {row['name']}", row.get("definition", "")]
+        if row.get("orientation"):
+            block.append("More of it means: " + row["orientation"])
         if includes:
             block.append("Includes: " + "; ".join(includes))
         if excludes:

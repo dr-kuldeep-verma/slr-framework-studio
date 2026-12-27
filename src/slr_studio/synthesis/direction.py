@@ -104,6 +104,7 @@ _MEANS = re.compile(
 #: A third group after the first two: the link has no single difference.
 _THIRD = re.compile(_MEANS.pattern + r"\s*(?:\([^)]*\))?\s*(?:,|and|vs\.?)\s*" + _NUMBER)
 _STUDY = re.compile(r"\b(?:study|studies|experiment)\s*(\d)", re.IGNORECASE)
+_BARE = re.compile(r"(-?\s*0?\.\d+)\s*\*{0,3}")
 _BETA = re.compile(
     r"\s*(?:[^;]*?)(?:β|beta|path coefficient)\s*=?\s*(-?\s*\d*\.\d+)", re.IGNORECASE)
 
@@ -116,6 +117,10 @@ def effect_sign(*statistics_reported: str) -> int | None:
     """The sign of the reported effect, or None when it cannot be told."""
     text = " ; ".join(s for s in statistics_reported if s).translate(_MINUS)
     values = [_value(m[1]) for m in _SIGNED.finditer(text)]
+    if not values and statistics_reported:
+        # The whole entry is one number: a coefficient given without its letter.
+        bare = _BARE.fullmatch((statistics_reported[0] or "").translate(_MINUS).strip())
+        values = [_value(bare[1])] if bare else []
     if not values:
         if _THIRD.search(text):
             return None
@@ -129,7 +134,8 @@ def effect_sign(*statistics_reported: str) -> int | None:
 
 def coefficient(strength: str) -> float | None:
     """The first standardised coefficient in *strength*, if there is one."""
-    found = _BETA.match((strength or "").translate(_MINUS))
+    text = (strength or "").translate(_MINUS).strip()
+    found = _BETA.match(text) or _BARE.fullmatch(text)
     if not found:
         return None
     value = _value(found[1])

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from concurrent.futures import Future, ThreadPoolExecutor
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, ClassVar, Iterable, Sequence
@@ -100,12 +101,14 @@ class SynthesisError(RuntimeError):
 
 @dataclass
 class SynthesisSettings:
-    max_tokens: int = 2400
+    max_tokens: int = 4000
     budget_usd: float | None = None
     #: Labels sent in one mapping call. Batched because a review has hundreds
     #: of labels and one call each would be slow and expensive, but kept small
     #: enough that the model is not asked to hold too much at once.
     mapping_batch: int = 12
+    #: Batches of labels asked about at the same time.
+    at_once: int = 3
     #: Below this the model's own confidence makes a mapping contestable.
     contestable_below: float = 0.70
     #: Pairs scoring at least this on the offline signals are put to the model.
@@ -866,14 +869,25 @@ class SynthesisEngine:
             pending[i : i + self.settings.mapping_batch]
             for i in range(0, len(pending), self.settings.mapping_batch)
         ]
+        at_once = self.settings.at_once if self.client.can_ask_together() else 1
+        pool = ThreadPoolExecutor(at_once, "map") if at_once > 1 else None
+        asked: dict[int, Future | None] = {}
+        stopping = False
         for index, batch in enumerate(batches, start=1):
-            if should_stop is not None and should_stop():
+            stopping = stopping or (should_stop is not None and should_stop())
+            if stopping and index not in asked:
                 outcome.status = "paused"
                 outcome.messages.append(
                     f"Paused after {index - 1} of {len(batches)} batches. "
                     "Labels already mapped will not be asked again."
                 )
                 break
+            if pool is not None and not stopping:
+                for ahead in range(index, min(index + at_once, len(batches) + 1)):
+                    if ahead not in asked:
+                        asked[ahead] = self.client.start(
+                            pool, system=system, user=mapping_user(batches[ahead - 1]),
+                            schema=MappingAnswer, max_tokens=self.settings.max_tokens)
             try:
                 result = self.client.ask(
                     "synthesise:map",
@@ -883,6 +897,7 @@ class SynthesisEngine:
                     entity="synthesis_run",
                     entity_id=run_id,
                     max_tokens=self.settings.max_tokens,
+                    started=asked.get(index),
                 )
             except (BudgetExceeded, RateLimitError) as exc:
                 outcome.status = "paused"
@@ -941,6 +956,7 @@ class SynthesisEngine:
                         confidence=mapping.confidence,
                         contestable=contestable,
                         contest_reason=contest_reason,
+                        reversed_=mapping.runs_backwards,
                     )
                     n_mapped += 1
                     if contestable:
@@ -948,6 +964,8 @@ class SynthesisEngine:
                         self._queue_label(row, "contestable_mapping", actor)
             if on_progress:
                 on_progress(index, len(batches), f"Mapped batch {index} of {len(batches)}")
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         outcome.counts = {
             "n_labels": len(pending),
@@ -969,13 +987,36 @@ class SynthesisEngine:
             )
         return self._finish_run(outcome, baseline, actor)
 
+    def _late_labels(self) -> list[dict[str, Any]]:
+        """Labels only the studies excluded after extraction use.
+
+        They take part in no count but the check that puts those studies back,
+        which would lose a finding whose label had no construct.
+        """
+        known = {(normalise_title(r["label"]), r["role"]) for r in self.labels()}
+        late: dict[tuple[str, str], dict[str, Any]] = {}
+        for aside in self.db.query("SELECT record_id, rows FROM set_aside_extraction"):
+            for rel in json.loads(aside["rows"]).get("relationship") or []:
+                if rel["coder_role"] != "ai":
+                    continue
+                for role in ("predictor", "outcome"):
+                    label = (rel[f"{role}_label"] or "").strip()
+                    key = (normalise_title(label), role)
+                    if not label or key in known:
+                        continue
+                    row = late.setdefault(key, {
+                        "label": label, "role": role, "n_uses": 0,
+                        "first_record_id": aside["record_id"]})
+                    row["n_uses"] += 1
+        return sorted(late.values(), key=lambda r: (-r["n_uses"], r["label"]))
+
     def _pending_labels(self) -> list[dict[str, Any]]:
         mapped = {
             (r["label_norm"], r["role"])
             for r in self.db.query("SELECT label_norm, role FROM label_mapping")
         }
         pending = []
-        for row in self.labels():
+        for row in self.labels() + self._late_labels():
             if (normalise_title(row["label"]), row["role"]) in mapped:
                 continue
             pending.append(row)
@@ -993,10 +1034,12 @@ class SynthesisEngine:
         confidence: float | None,
         contestable: bool,
         contest_reason: str,
+        reversed_: bool | None = None,
     ) -> int:
         return self.db.insert(
             "label_mapping",
             {
+                "reversed": None if reversed_ is None else int(reversed_),
                 "label": row["label"],
                 "label_norm": normalise_title(row["label"]),
                 "role": row["role"],

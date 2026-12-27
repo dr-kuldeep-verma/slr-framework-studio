@@ -41,6 +41,8 @@ from ...extraction import (
     plan_import,
     read_extraction_file,
     start_again,
+    tidy,
+    unanswered,
     what_would_go,
 )
 from ...extraction.engine import ExtractionError
@@ -149,6 +151,13 @@ class ExtractPage(StagePage):
         self.compare_button.clicked.connect(self._compare)
         controls.addWidget(self.compare_button)
         controls.addStretch(1)
+        self.tidy_button = QPushButton("Tidy up…")
+        self.tidy_button.setToolTip(
+            "After a run: puts the article's exact words in place of nearly right "
+            "quotations, corrects page numbers and asks any of your questions left "
+            "unanswered.")
+        self.tidy_button.clicked.connect(self._tidy)
+        controls.addWidget(self.tidy_button)
         self.again_button = QPushButton("Extract again…")
         self.again_button.setToolTip(
             "Copies the review, then clears the extraction so every report can be "
@@ -322,7 +331,7 @@ class ExtractPage(StagePage):
         for button in (self.run_button, self.import_button, self.corrections_button,
                        self.sample_button, self.compare_button, self.export_button,
                        self.guide_button, self.again_button, self.limit_spin,
-                       self.at_once_spin):
+                       self.at_once_spin, self.tidy_button):
             button.setEnabled(not busy)
         self.stop_button.setEnabled(busy)
         self.progress.setVisible(busy)
@@ -383,6 +392,49 @@ class ExtractPage(StagePage):
         guide, questions = dialog.values()
         self.project.update_info(extraction_guide=guide, extraction_questions=questions)
         self.status_message.emit("Extraction guide saved")
+
+    def _tidy(self) -> None:
+        if self.project is None or (self._task is not None and self._task.isRunning()):
+            return
+        try:
+            engine = self._engine()
+            n_loose = self.project.db.scalar(
+                "SELECT COUNT(*) FROM relationship WHERE coder_role = 'ai' "
+                "AND quote <> '' AND quote_verified = 0") or 0
+            n_open = len(unanswered(engine))
+        except Exception as exc:
+            QMessageBox.critical(self, "Cannot tidy up yet", str(exc))
+            return
+        if not n_loose and not n_open:
+            QMessageBox.information(
+                self, "Nothing to tidy",
+                "Every quotation is on the page it cites, and every question has "
+                "an answer.")
+            return
+        answer = QMessageBox.question(
+            self, "Tidy up the extraction?",
+            f"{n_of(n_loose, 'quotation')} did not match the page cited. The app looks "
+            "for the article's own words and uses those, without AI. What it cannot "
+            "place stays flagged for you, and the earlier wording is kept in the log."
+            f"\n\n{n_of(n_open, 'report')} lack an answer to one of your questions. "
+            + (f"That takes up to {n_of(n_open, 'call')} to {engine.client.provider.model}."
+               if n_open else ""))
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._busy(True)
+        task = Task(tidy, engine, on_progress=self._progress,
+                    should_stop=lambda: self._stop)
+        task.succeeded.connect(self._tidied)
+        task.failed.connect(self._failed)
+        task.finished.connect(lambda: self._busy(False))
+        self._task = task
+        task.start()
+
+    def _tidied(self, outcome) -> None:
+        self.progress.hide()
+        self.refresh()
+        self.data_changed.emit()
+        QMessageBox.information(self, "Tidied up", outcome.describe())
 
     def _start_again(self) -> None:
         if self.project is None or (self._task is not None and self._task.isRunning()):

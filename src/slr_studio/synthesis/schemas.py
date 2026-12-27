@@ -105,6 +105,9 @@ class LabelMapping(BaseModel):
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     contestable: bool = False
     contest_reason: str = ""
+    #: More of the label means less of the construct. None when not answered:
+    #: the harmonisation then goes by the words of the label.
+    runs_backwards: bool | None = None
 
     @model_validator(mode="after")
     def _a_doubt_needs_a_reason(self) -> "LabelMapping":

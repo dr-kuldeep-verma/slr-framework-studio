@@ -79,6 +79,7 @@ _TASK_WORDS = {
     "synthesise:imported": "proposing the construct codebook and mapping author labels onto it, outside the application",
     "write:section": "drafting sections of the manuscript from the review's own records",
     "extract:direction": "blind verification of recorded directions",
+    "extract:questions": "answering the reviewer's own questions about each report",
     "extract:second_coder": "independent second coding of a sample",
     "synthesise:codebook": "proposing the construct codebook",
     "synthesise:map": "mapping author labels onto constructs",
